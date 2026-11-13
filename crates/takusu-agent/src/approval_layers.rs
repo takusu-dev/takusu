@@ -11,8 +11,6 @@
 //! - `Immediate`: a valid screen/notification capability, or an explicit
 //!   continuous session whose identity was established at start. Only
 //!   `start`, `pause`, and a short bounded `snooze` are this cheap.
-//! - `AmbientImmediate`: a wake-word `start`/`pause`. Speaker verification is
-//!   required; on failure the operation degrades to a screen fallback.
 //! - `VoiceConfirmed`: a readback of the change followed by a closed-vocabulary
 //!   affirmative and passing speaker verification. Covers `progress`,
 //!   `complete`, and single task creates/edits with readable knock-on effects.
@@ -30,14 +28,13 @@ use crate::tool::{ChangeOperation, ProposedChange, TargetKind};
 /// `Move` or schedule changes.
 pub const MAX_SHORT_SNOOZE_MINUTES: i64 = 30;
 
-/// The four approval layers, ordered from least to most restrictive.
+/// The three approval layers, ordered from least to most restrictive.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalLayer {
     Immediate,
-    AmbientImmediate,
     VoiceConfirmed,
     ScreenRequired,
 }
@@ -50,23 +47,10 @@ impl ApprovalLayer {
         matches!(self, Self::VoiceConfirmed)
     }
 
-    /// Whether this layer requires speaker verification before execution.
-    #[allow(dead_code)]
-    pub fn requires_speaker_verification(self) -> bool {
-        matches!(self, Self::AmbientImmediate | Self::VoiceConfirmed)
-    }
-
     /// Whether this layer can execute immediately after the input evidence is
     /// validated, with no further round trip.
     pub fn is_immediate(self) -> bool {
         matches!(self, Self::Immediate)
-    }
-
-    /// Whether this layer executes as an ambient-immediate action, i.e. the
-    /// result is read back but no explicit confirmation is required.
-    #[allow(dead_code)]
-    pub fn is_ambient_immediate(self) -> bool {
-        matches!(self, Self::AmbientImmediate)
     }
 }
 
@@ -78,7 +62,6 @@ pub fn classify(change: &ProposedChange, input_path: InputPath) -> ApprovalLayer
             classify_capability(change)
         }
         InputPath::ExplicitVoiceSession => classify_explicit_voice(change),
-        InputPath::AmbientWakeWord => classify_ambient_wake_word(change),
     }
 }
 
@@ -173,13 +156,6 @@ fn classify_explicit_voice(change: &ProposedChange) -> ApprovalLayer {
             // Long snooze or cross-time-band move/reschedule requires screen.
             ApprovalLayer::ScreenRequired
         }
-        _ => ApprovalLayer::ScreenRequired,
-    }
-}
-
-fn classify_ambient_wake_word(change: &ProposedChange) -> ApprovalLayer {
-    match change.operation {
-        ChangeOperation::Start | ChangeOperation::Pause => ApprovalLayer::AmbientImmediate,
         _ => ApprovalLayer::ScreenRequired,
     }
 }
@@ -327,20 +303,12 @@ mod tests {
     }
 
     #[test]
-    fn wake_word_start_is_ambient_immediate() {
-        assert_eq!(
-            classify(&change(ChangeOperation::Start), InputPath::AmbientWakeWord),
-            ApprovalLayer::AmbientImmediate
-        );
-    }
-
-    #[test]
     fn delete_is_always_screen_required() {
         for path in [
             InputPath::PlainText,
             InputPath::ScreenCapability,
             InputPath::ExplicitVoiceSession,
-            InputPath::AmbientWakeWord,
+            InputPath::NotificationCapability,
         ] {
             assert_eq!(
                 classify(&change(ChangeOperation::Delete), path),

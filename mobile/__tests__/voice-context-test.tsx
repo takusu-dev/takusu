@@ -1,91 +1,112 @@
-import { Pressable, Text, View } from 'react-native';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
-
+import type { ReactNode } from 'react';
+import { act, renderHook } from '@testing-library/react-native';
 import { VoiceProvider, useVoice } from '@/src/api/VoiceContext';
 
-function TestProbe() {
-  const { isRecording, setIsRecording, pendingSessionId, setPendingSessionId } =
-    useVoice();
-
-  return (
-    <View>
-      <Text testID="recording">{String(isRecording)}</Text>
-      <Text testID="session">{pendingSessionId ?? 'null'}</Text>
-      <Pressable testID="start-recording" onPress={() => setIsRecording(true)}>
-        <Text>start recording</Text>
-      </Pressable>
-      <Pressable testID="stop-recording" onPress={() => setIsRecording(false)}>
-        <Text>stop recording</Text>
-      </Pressable>
-      <Pressable
-        testID="set-session"
-        onPress={() => setPendingSessionId('sess-123')}
-      >
-        <Text>set session</Text>
-      </Pressable>
-      <Pressable
-        testID="clear-session"
-        onPress={() => setPendingSessionId(null)}
-      >
-        <Text>clear session</Text>
-      </Pressable>
-    </View>
-  );
+function wrapper({ children }: { children: ReactNode }) {
+  return <VoiceProvider>{children}</VoiceProvider>;
 }
 
-async function setup(
-  onRecordingChange?: (
-    listener: (recording: boolean) => void,
-  ) => (() => void) | void,
-) {
-  return render(
-    <VoiceProvider onRecordingChange={onRecordingChange}>
-      <TestProbe />
-    </VoiceProvider>,
-  );
+async function advance(milliseconds: number) {
+  await act(() => jest.advanceTimersByTime(milliseconds));
 }
 
-describe('VoiceProvider', () => {
-  it('provides default values', async () => {
-    const { getByTestId } = await setup();
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
 
-    expect(getByTestId('recording').children).toContain('false');
-    expect(getByTestId('session').children).toContain('null');
+it('ends a conversation after thirty seconds of inactivity, not before', async () => {
+  const { result } = await renderHook(useVoice, { wrapper });
+  await act(() => result.current.startSession());
+  await advance(29999);
+  expect(result.current.sessionActive).toBe(true);
+  await advance(1);
+  expect(result.current.sessionActive).toBe(false);
+});
+
+it('does not time out while recording and starts a fresh idle period when recording ends', async () => {
+  const { result } = await renderHook(useVoice, { wrapper });
+  await act(() => result.current.startSession());
+  await advance(25000);
+  await act(() => result.current.setIsRecording(true));
+  await advance(60000);
+  expect(result.current.sessionActive).toBe(true);
+  await act(() => result.current.setIsRecording(false));
+  await advance(29999);
+  expect(result.current.sessionActive).toBe(true);
+  await advance(1);
+  expect(result.current.sessionActive).toBe(false);
+});
+
+it('extends the idle period on activity instead of leaving the old deadline armed', async () => {
+  const { result } = await renderHook(useVoice, { wrapper });
+  await act(() => result.current.startSession());
+  await advance(25000);
+  await act(() => result.current.resetIdleTimeout());
+  await advance(29999);
+  expect(result.current.sessionActive).toBe(true);
+  await advance(1);
+  expect(result.current.sessionActive).toBe(false);
+});
+
+it('does not let a stopped conversation end a subsequently started one', async () => {
+  const { result } = await renderHook(useVoice, { wrapper });
+  await act(() => result.current.startSession());
+  await advance(20000);
+  await act(() => result.current.stopSession());
+  expect(result.current.sessionActive).toBe(false);
+  await advance(5000);
+  await act(() => result.current.startSession());
+  await advance(5000); // The previous conversation's deadline would fire here.
+  expect(result.current.sessionActive).toBe(true);
+  await advance(24999);
+  expect(result.current.sessionActive).toBe(true);
+  await advance(1);
+  expect(result.current.sessionActive).toBe(false);
+});
+
+function recordingSource() {
+  const listeners = new Set<(recording: boolean) => void>();
+  return {
+    subscribe(listener: (recording: boolean) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit(recording: boolean) {
+      for (const listener of listeners) listener(recording);
+    },
+    get activeSubscriptions() {
+      return listeners.size;
+    },
+  };
+}
+
+it('only accepts recording events from the current native source and detaches on unmount', async () => {
+  const first = recordingSource();
+  const second = recordingSource();
+  let source = first;
+  const { result, rerender, unmount } = await renderHook(useVoice, {
+    wrapper: ({ children }) => (
+      <VoiceProvider onRecordingChange={source.subscribe}>
+        {children}
+      </VoiceProvider>
+    ),
   });
+  await act(() => first.emit(true));
+  expect(result.current.isRecording).toBe(true);
+  await act(() => first.emit(false));
+  expect(result.current.isRecording).toBe(false);
 
-  it('updates isRecording', async () => {
-    const { getByTestId } = await setup();
+  source = second;
+  await rerender({});
+  await act(() => first.emit(true));
+  expect(result.current.isRecording).toBe(false);
+  await act(() => second.emit(true));
+  expect(result.current.isRecording).toBe(true);
+  await act(() => first.emit(false));
+  expect(result.current.isRecording).toBe(true);
 
-    expect(getByTestId('recording').children).toContain('false');
-
-    fireEvent.press(getByTestId('start-recording'));
-    await waitFor(() =>
-      expect(getByTestId('recording').children).toContain('true'),
-    );
-
-    fireEvent.press(getByTestId('stop-recording'));
-    await waitFor(() =>
-      expect(getByTestId('recording').children).toContain('false'),
-    );
-  });
-
-  it('registers recording listener on mount', async () => {
-    const onRecordingChange = jest.fn((_listener) => jest.fn());
-    await setup(onRecordingChange);
-    expect(onRecordingChange).toHaveBeenCalled();
-  });
-
-  it('updates pendingSessionId', async () => {
-    const { getByTestId } = await setup();
-
-    fireEvent.press(getByTestId('set-session'));
-    await waitFor(() =>
-      expect(getByTestId('session').children).toContain('sess-123'),
-    );
-
-    fireEvent.press(getByTestId('clear-session'));
-    await waitFor(() =>
-      expect(getByTestId('session').children).toContain('null'),
-    );
-  });
+  await unmount();
+  expect(first.activeSubscriptions).toBe(0);
+  expect(second.activeSubscriptions).toBe(0);
 });

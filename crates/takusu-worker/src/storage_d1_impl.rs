@@ -5,18 +5,17 @@ use takusu_contracts::storage::StorageResult;
 use takusu_contracts::validate::validate_task_datetimes;
 use takusu_contracts::{
     AttachWorkSession, CommentRow, ConvertWorkSession, CoverageConfirmationRow, CoverageEvaluation,
-    CoverageState, CreateCoverageConfirmation, CreateDevice, CreateHabit, CreateHabitScheduledSpan,
-    CreateMemory, CreateSkill, CreateTask, CreateUnsettledInterval, DeviceRow, EstimatorStateRow,
-    EvaluationInputs, EventDeliveryState, EventLedgerInsert, EventLedgerRow, GoogleCalEventRow,
+    CoverageState, CreateCoverageConfirmation, CreateHabit, CreateHabitScheduledSpan, CreateMemory,
+    CreateSkill, CreateTask, CreateUnsettledInterval, EstimatorStateRow, GoogleCalEventRow,
     GoogleCalSettingsRow, HabitRow, HabitScheduledSpanRow, HabitStepEstimateInput, HabitStepInput,
     HabitStepRow, MemoryInjectionQuery, MemoryInjectionResult, MemoryQuery, MemoryRow,
-    MoveEntryResponse, ProgressEventRow, RecordWorkSessionProgress, ResidentAuthority,
-    SaveScheduleRequest, ScheduleData, ScheduleEntry, ScheduleRow, SettingsRow, SettleRequest,
-    SettleResponse, SimilarTaskQuery, SimilarTaskRow, SkillRow, SplitResult, SplitTask,
-    StartWorkSession, Storage, StorageError, TaskProgress, TaskQuery, TaskRow, TokenCreateResponse,
-    TokenRow, UndoWorkSession, UndoWorkSessionResult, UnsettledIntervalRow, UpdateDevice,
-    UpdateGoogleCalSettings, UpdateHabit, UpdateMemory, UpdateSettings, UpdateSkill, UpdateTask,
-    WorkSessionProgressResult, WorkSessionRow,
+    MoveEntryResponse, ProgressEventRow, RecordWorkSessionProgress, SaveScheduleRequest,
+    ScheduleData, ScheduleEntry, ScheduleRow, SettingsRow, SettleRequest, SettleResponse,
+    SimilarTaskQuery, SimilarTaskRow, SkillRow, SplitResult, SplitTask, StartWorkSession, Storage,
+    StorageError, TaskProgress, TaskQuery, TaskRow, TokenCreateResponse, TokenRow, UndoWorkSession,
+    UndoWorkSessionResult, UnsettledIntervalRow, UpdateGoogleCalSettings, UpdateHabit,
+    UpdateMemory, UpdateSettings, UpdateSkill, UpdateTask, WorkSessionProgressResult,
+    WorkSessionRow,
 };
 use takusu_types::estimator::effective_distribution;
 use takusu_types::jwt::{DEFAULT_TOKEN_TTL_SECONDS, generate_token_jwt};
@@ -27,35 +26,6 @@ use takusu_types::{
 use wasm_bindgen::JsValue;
 
 use super::storage_d1::*;
-
-fn valid_event_transition(from: EventDeliveryState, to: EventDeliveryState) -> bool {
-    from == to
-        || matches!(
-            (from, to),
-            (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::Delivered
-            ) | (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::Ignored
-            ) | (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::DeferredQuietHours
-            ) | (
-                EventDeliveryState::DeferredQuietHours,
-                EventDeliveryState::Delivered
-            ) | (
-                EventDeliveryState::Delivered,
-                EventDeliveryState::Acknowledged
-            ) | (EventDeliveryState::Delivered, EventDeliveryState::Ignored)
-                | (EventDeliveryState::Delivered, EventDeliveryState::Resolved)
-                | (
-                    EventDeliveryState::Acknowledged,
-                    EventDeliveryState::Resolved
-                )
-                | (EventDeliveryState::Ignored, EventDeliveryState::Resolved)
-        )
-}
 
 /// Compute unclassified schedule gaps for the current local day, mirroring the
 /// SQLite application layer in `takusu_local_lib::app::events::schedule_gaps`.
@@ -1265,7 +1235,7 @@ impl Storage for D1Storage {
     // ── Settings ────────────────────────────────────────────────────────
 
     async fn get_settings(&self) -> StorageResult<SettingsRow> {
-        let stmt = self.db.prepare("SELECT id, tz, sleep_start, sleep_end, comfortable_minutes, maximum_minutes, solver, time_budget_ms, seed, warm_start, plan_length_days, device_priority, created_at, updated_at FROM settings WHERE id = 'active'");
+        let stmt = self.db.prepare("SELECT id, tz, sleep_start, sleep_end, comfortable_minutes, maximum_minutes, solver, time_budget_ms, seed, warm_start, plan_length_days, created_at, updated_at FROM settings WHERE id = 'active'");
         let rows: Vec<SettingsRow> = d1_all(&stmt).await?;
         rows.into_iter()
             .next()
@@ -1288,13 +1258,8 @@ impl Storage for D1Storage {
         let seed = body.seed.filter(|&v| v >= 0).or(existing.seed);
         let warm_start = body.warm_start.unwrap_or(existing.warm_start);
         let plan_length_days = body.plan_length_days.unwrap_or(existing.plan_length_days);
-        let device_priority = body
-            .device_priority
-            .as_ref()
-            .map(|list| takusu_types::JsonString::new(list.clone()).to_json_string())
-            .unwrap_or_else(|| existing.device_priority.to_json_string());
         let stmt = self.db.prepare(
-            "UPDATE settings SET tz = ?1, sleep_start = ?2, sleep_end = ?3, comfortable_minutes = ?4, maximum_minutes = ?5, solver = ?6, time_budget_ms = ?7, seed = ?8, warm_start = ?9, plan_length_days = ?10, device_priority = ?11, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'active'",
+            "UPDATE settings SET tz = ?1, sleep_start = ?2, sleep_end = ?3, comfortable_minutes = ?4, maximum_minutes = ?5, solver = ?6, time_budget_ms = ?7, seed = ?8, warm_start = ?9, plan_length_days = ?10, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'active'",
         );
         stmt.bind(&[
             JsValue::from_str(&tz),
@@ -1314,7 +1279,6 @@ impl Storage for D1Storage {
                 .unwrap_or(JsValue::NULL),
             JsValue::from_bool(warm_start),
             JsValue::from_f64(plan_length_days as f64),
-            JsValue::from_str(&device_priority),
         ])
         .map_err(d1_err)?
         .run()
@@ -3089,75 +3053,6 @@ impl Storage for D1Storage {
         Ok(Some(estimator_state(&self.db, &task).await?))
     }
 
-    async fn get_evaluation_inputs(&self) -> StorageResult<EvaluationInputs> {
-        let stmts = vec![
-            self.db.prepare(evaluation_tasks_sql()),
-            self.db.prepare(SCHEDULE_SELECT),
-            self.db.prepare(EVENT_LEDGER_SELECT_ORDERED),
-            self.db.prepare(SCHEDULE_REVISION_SELECT),
-            self.db.prepare(all_work_sessions_sql()),
-            self.db.prepare(ALL_ESTIMATOR_STATE_SELECT),
-            self.db.prepare(ALL_ESTIMATOR_PRIORS_SELECT),
-            self.db.prepare(COVERAGE_CONFIRMATIONS_SELECT),
-            self.db.prepare(UNSETTLED_INTERVALS_SELECT),
-            self.db.prepare(SETTINGS_SELECT),
-        ];
-
-        let results = d1_batch_results(&self.db, stmts).await?;
-        let [
-            tasks_raw,
-            schedule_raw,
-            ledger_raw,
-            revision_raw,
-            sessions_raw,
-            states_raw,
-            priors_raw,
-            confirmations_raw,
-            unsettled_raw,
-            settings_raw,
-        ] = results
-            .try_into()
-            .map_err(|_| StorageError::Internal("evaluation batch result count mismatch".into()))?;
-
-        let tasks: Vec<TaskRow> = d1_parse_all(tasks_raw)?;
-        let schedule: Vec<ScheduleEntry> = d1_parse_all::<ScheduleRow>(schedule_raw)?
-            .into_iter()
-            .next()
-            .map(|row| row.schedule.into_inner())
-            .unwrap_or_default();
-        let ledger: Vec<EventLedgerRow> = d1_parse_all(ledger_raw)?;
-        let schedule_revision: i64 = d1_parse_all::<RevisionRow>(revision_raw)?
-            .into_iter()
-            .next()
-            .map(|row| row.revision)
-            .unwrap_or(0);
-
-        let sessions: Vec<WorkSessionRow> = d1_parse_all(sessions_raw)?;
-        let states: Vec<EstimatorStateRow> = d1_parse_all(states_raw)?;
-        let priors = prior_map_from_rows(d1_parse_all::<PriorRow>(priors_raw)?);
-        let progress = build_evaluation_progress(&tasks, sessions, states, &priors);
-
-        let confirmations: Vec<CoverageConfirmationRow> = d1_parse_all(confirmations_raw)?;
-        let unsettled: Vec<UnsettledIntervalRow> = d1_parse_all(unsettled_raw)?;
-        let settings: Option<SettingsRow> = d1_parse_all(settings_raw)?.into_iter().next();
-        let tz = match settings {
-            Some(s) => parse_timezone(&s.tz)
-                .map_err(|e| StorageError::Internal(format!("stored timezone is invalid: {e}")))?,
-            None => jiff::tz::TimeZone::UTC,
-        };
-        let coverage =
-            build_coverage_evaluation(schedule_revision, confirmations, unsettled, &tz, &schedule)?;
-
-        Ok(EvaluationInputs {
-            schedule_revision,
-            tasks,
-            schedule,
-            progress,
-            ledger,
-            coverage,
-        })
-    }
-
     async fn get_coverage_evaluation(&self) -> StorageResult<CoverageEvaluation> {
         let stmts = vec![
             self.db.prepare(SETTINGS_SELECT),
@@ -3485,183 +3380,6 @@ impl Storage for D1Storage {
             .unwrap_or(0))
     }
 
-    async fn list_event_ledger(
-        &self,
-        device_id: Option<&str>,
-    ) -> StorageResult<Vec<EventLedgerRow>> {
-        let sql = match device_id {
-            Some(_) => {
-                "SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger e WHERE NOT EXISTS (SELECT 1 FROM event_delivery_claims c WHERE c.event_id = e.id AND c.device_id = ?1 AND datetime(c.claimed_at) > datetime('now', '-10 minutes')) ORDER BY e.created_at, e.id"
-            }
-            None => EVENT_LEDGER_SELECT_ORDERED,
-        };
-        let stmt = self.db.prepare(sql);
-        let stmt = match device_id {
-            Some(device_id) => stmt.bind(&[JsValue::from_str(device_id)]).map_err(d1_err)?,
-            None => stmt,
-        };
-        d1_all(&stmt).await
-    }
-
-    async fn insert_event_ledger(
-        &self,
-        event: &EventLedgerInsert,
-    ) -> StorageResult<EventLedgerRow> {
-        let insert = self
-            .db
-            .prepare("INSERT OR IGNORE INTO event_ledger (id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending_delivery', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))")
-            .bind(&[
-                JsValue::from_str(&event.id),
-                JsValue::from_str(&event.kind),
-                event
-                    .task_id
-                    .as_deref()
-                    .map(JsValue::from_str)
-                    .unwrap_or(JsValue::NULL),
-                JsValue::from_str(&event.presentation),
-                JsValue::from_str(&event.urgency),
-                JsValue::from_f64(event.schedule_revision as f64),
-                event
-                    .distribution_revision
-                    .map(|value| JsValue::from_f64(value as f64))
-                    .unwrap_or(JsValue::NULL),
-                JsValue::from_str(&event.observation_kind),
-            ])
-            .map_err(d1_err)?;
-        insert.run().await.map_err(d1_err)?;
-        self.db
-            .prepare("SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger WHERE id = ?1")
-            .bind(&[JsValue::from_str(&event.id)])
-            .map_err(d1_err)?
-            .first_t()
-            .await?
-            .ok_or_else(|| StorageError::Internal("event ledger row missing after insert".into()))
-    }
-
-    async fn commit_event_evaluation(
-        &self,
-        schedule_revision: i64,
-        events: &[EventLedgerInsert],
-    ) -> StorageResult<()> {
-        let current = self.get_schedule_revision().await?;
-        if current != schedule_revision {
-            return Err(StorageError::Conflict("schedule revision changed".into()));
-        }
-
-        if events.is_empty() {
-            return Ok(());
-        }
-
-        let sql = "INSERT OR IGNORE INTO event_ledger (id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending_delivery', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))";
-        let mut stmts = Vec::with_capacity(events.len());
-        for event in events {
-            let stmt = self
-                .db
-                .prepare(sql)
-                .bind(&[
-                    JsValue::from_str(&event.id),
-                    JsValue::from_str(&event.kind),
-                    event
-                        .task_id
-                        .as_deref()
-                        .map(JsValue::from_str)
-                        .unwrap_or(JsValue::NULL),
-                    JsValue::from_str(&event.presentation),
-                    JsValue::from_str(&event.urgency),
-                    JsValue::from_f64(event.schedule_revision as f64),
-                    event
-                        .distribution_revision
-                        .map(|value| JsValue::from_f64(value as f64))
-                        .unwrap_or(JsValue::NULL),
-                    JsValue::from_str(&event.observation_kind),
-                ])
-                .map_err(d1_err)?;
-            stmts.push(stmt);
-        }
-
-        self.db.batch(stmts).await.map_err(d1_err)?;
-        Ok(())
-    }
-
-    async fn claim_event_delivery(&self, device_id: &str, event_id: &str) -> StorageResult<bool> {
-        let existing: Option<IdRow> = d1_first(
-            &self
-                .db
-                .prepare("SELECT id FROM event_ledger WHERE id = ?1")
-                .bind(&[JsValue::from_str(event_id)])
-                .map_err(d1_err)?,
-        )
-        .await?;
-        if existing.is_none() {
-            return Err(not_found(format!("event {event_id} not found")));
-        }
-        let result = self
-            .db
-            .prepare("INSERT INTO event_delivery_claims (event_id, device_id, claimed_at) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(event_id, device_id) DO UPDATE SET claimed_at = excluded.claimed_at WHERE datetime(event_delivery_claims.claimed_at) <= datetime('now', '-10 minutes')")
-            .bind(&[JsValue::from_str(event_id), JsValue::from_str(device_id)])
-            .map_err(d1_err)?
-            .run()
-            .await
-            .map_err(d1_err)?;
-        Ok(result
-            .meta()
-            .map_err(d1_err)?
-            .and_then(|meta| meta.rows_written)
-            .unwrap_or(0)
-            > 0)
-    }
-
-    async fn update_event_delivery_state(
-        &self,
-        event_id: &str,
-        state: EventDeliveryState,
-    ) -> StorageResult<EventLedgerRow> {
-        let current: EventLedgerRow = self
-            .db
-            .prepare("SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger WHERE id = ?1")
-            .bind(&[JsValue::from_str(event_id)])
-            .map_err(d1_err)?
-            .first_t()
-            .await?
-            .ok_or_else(|| not_found(format!("event {event_id} not found")))?;
-        if !valid_event_transition(current.delivery_state, state) {
-            return Err(StorageError::Conflict(format!(
-                "cannot transition event {event_id} from {} to {state}",
-                current.delivery_state
-            )));
-        }
-        let updated = self
-            .db
-            .prepare("UPDATE event_ledger SET delivery_state = ?1, delivered_at = CASE WHEN ?1 = 'delivered' THEN COALESCE(delivered_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ELSE delivered_at END WHERE id = ?2 AND delivery_state = ?3")
-            .bind(&[
-                JsValue::from_str(state.as_str()),
-                JsValue::from_str(event_id),
-                JsValue::from_str(current.delivery_state.as_str()),
-            ])
-            .map_err(d1_err)?
-            .run()
-            .await
-            .map_err(d1_err)?;
-        if updated
-            .meta()
-            .map_err(d1_err)?
-            .and_then(|meta| meta.rows_written)
-            .unwrap_or(0)
-            == 0
-        {
-            return Err(StorageError::Conflict(format!(
-                "event {event_id} changed during delivery update"
-            )));
-        }
-        self.db
-            .prepare("SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger WHERE id = ?1")
-            .bind(&[JsValue::from_str(event_id)])
-            .map_err(d1_err)?
-            .first_t()
-            .await?
-            .ok_or_else(|| StorageError::Internal("event ledger row missing after update".into()))
-    }
-
     async fn split_task(
         &self,
         id: &str,
@@ -3962,159 +3680,6 @@ impl Storage for D1Storage {
         response: &MoveEntryResponse,
     ) -> StorageResult<()> {
         record_progress_operation(&self.db, operation_id, request_hash, response).await
-    }
-
-    // ── Multi-device arbitration (WI-11) ─────────────────────────────────
-
-    async fn register_device(&self, body: &CreateDevice) -> StorageResult<DeviceRow> {
-        let priority = body.priority.unwrap_or(match body.platform {
-            takusu_contracts::DevicePlatform::Desktop => 0,
-            takusu_contracts::DevicePlatform::Android => 1,
-        });
-        let stmt = self.db.prepare(
-            "INSERT INTO devices (id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, 0, 0, NULL, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(id) DO UPDATE SET name=excluded.name, platform=excluded.platform, priority=excluded.priority, updated_at=excluded.updated_at",
-        );
-        stmt.bind(&[
-            JsValue::from_str(&body.id),
-            JsValue::from_str(&body.name),
-            JsValue::from_str(&body.platform.to_string()),
-            JsValue::from_f64(priority as f64),
-        ])
-        .map_err(d1_err)?
-        .run()
-        .await
-        .map_err(d1_err)?;
-        self.get_device(&body.id).await
-    }
-
-    async fn get_device(&self, id: &str) -> StorageResult<DeviceRow> {
-        let stmt = self.db.prepare(
-            "SELECT id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at FROM devices WHERE id = ?1",
-        );
-        let stmt = stmt.bind(&[JsValue::from_str(id)]).map_err(d1_err)?;
-        let rows: Vec<DeviceRow> = d1_all(&stmt).await?;
-        rows.into_iter()
-            .next()
-            .ok_or_else(|| not_found(format!("device {id} not found")))
-    }
-
-    async fn list_devices(&self) -> StorageResult<Vec<DeviceRow>> {
-        let stmt = self.db.prepare(
-            "SELECT id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at FROM devices ORDER BY priority, created_at",
-        );
-        d1_all(&stmt).await
-    }
-
-    async fn update_device(&self, id: &str, body: &UpdateDevice) -> StorageResult<DeviceRow> {
-        let existing = self.get_device(id).await?;
-        let name = body.name.clone().unwrap_or(existing.name);
-        let priority = body.priority.unwrap_or(existing.priority);
-        let audio_service_running = body
-            .audio_service_running
-            .unwrap_or(existing.audio_service_running);
-        let private_output_route = body
-            .private_output_route
-            .unwrap_or(existing.private_output_route);
-        let contact_suppress_until = body
-            .contact_suppress_until
-            .or(existing.contact_suppress_until);
-        let stmt = self.db.prepare(
-            "UPDATE devices SET name = ?1, priority = ?2, audio_service_running = ?3, private_output_route = ?4, contact_suppress_until = ?5, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?6",
-        );
-        stmt.bind(&[
-            JsValue::from_str(&name),
-            JsValue::from_f64(priority as f64),
-            JsValue::from_bool(audio_service_running),
-            JsValue::from_bool(private_output_route),
-            match contact_suppress_until {
-                Some(ts) => JsValue::from_str(&ts.to_string()),
-                None => JsValue::NULL,
-            },
-            JsValue::from_str(id),
-        ])
-        .map_err(d1_err)?
-        .run()
-        .await
-        .map_err(d1_err)?;
-        self.get_device(id).await
-    }
-
-    async fn delete_device(&self, id: &str) -> StorageResult<()> {
-        // Verify the device exists before deleting; D1's run() does not
-        // reliably report affected rows in all driver versions.
-        let _ = self.get_device(id).await?;
-        let stmt = self.db.prepare("DELETE FROM devices WHERE id = ?1");
-        stmt.bind(&[JsValue::from_str(id)])
-            .map_err(d1_err)?
-            .run()
-            .await
-            .map_err(d1_err)?;
-        Ok(())
-    }
-
-    async fn refresh_evaluator_heartbeat(
-        &self,
-        device_id: &str,
-        until: Timestamp,
-    ) -> StorageResult<DeviceRow> {
-        let stmt = self.db.prepare(
-            "UPDATE devices SET evaluator_heartbeat_until = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2",
-        );
-        stmt.bind(&[
-            JsValue::from_str(&until.to_string()),
-            JsValue::from_str(device_id),
-        ])
-        .map_err(d1_err)?
-        .run()
-        .await
-        .map_err(d1_err)?;
-        self.get_device(device_id).await
-    }
-
-    async fn refresh_evaluator_lease(
-        &self,
-        device_id: &str,
-        lease_until: Timestamp,
-        next_eval_at: Option<Timestamp>,
-    ) -> StorageResult<DeviceRow> {
-        let stmt = self.db.prepare(
-            "UPDATE devices SET evaluator_lease_until = ?1, next_eval_at = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?3",
-        );
-        stmt.bind(&[
-            JsValue::from_str(&lease_until.to_string()),
-            next_eval_at
-                .map(|t| JsValue::from_str(&t.to_string()))
-                .unwrap_or(JsValue::NULL),
-            JsValue::from_str(device_id),
-        ])
-        .map_err(d1_err)?
-        .run()
-        .await
-        .map_err(d1_err)?;
-        self.get_device(device_id).await
-    }
-
-    async fn resolve_resident_authority(
-        &self,
-        candidate_id: &str,
-    ) -> StorageResult<ResidentAuthority> {
-        let devices = self.list_devices().await?;
-        if devices.is_empty() {
-            return Ok(ResidentAuthority {
-                device_id: None,
-                is_resident: false,
-                next_eval_at: None,
-            });
-        }
-        let settings = self.get_settings().await?;
-        let priority_list: Vec<String> = settings.device_priority.as_inner().clone();
-        let now = Timestamp::now();
-        Ok(takusu_contracts::resolve_resident_authority_from_rows(
-            &devices,
-            &priority_list,
-            candidate_id,
-            now,
-        ))
     }
 
     // ── Health ──────────────────────────────────────────────────────────

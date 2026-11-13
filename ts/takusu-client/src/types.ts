@@ -49,7 +49,6 @@ export type SplitResult = S['SplitResult'];
 export type CommentRow = S['CommentRow'];
 export type CreateComment = S['CreateComment'];
 export type CommentAuthor = S['CommentAuthor'];
-export type EvaluationInputs = S['EvaluationInputs'];
 export type CoverageState = S['CoverageState'];
 export type CoverageEvaluation = S['CoverageEvaluation'];
 

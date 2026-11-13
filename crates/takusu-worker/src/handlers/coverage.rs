@@ -14,6 +14,11 @@ fn operation_id(req: &Request) -> Option<String> {
         .or_else(|| req.headers().get("idempotency-key").ok().flatten())
 }
 
+pub async fn get(_req: Request, env: Env) -> Result<Response, WorkerError> {
+    let store = storage(&env)?;
+    crate::handlers::tokens::json_ok(&store.get_coverage_evaluation().await?)
+}
+
 pub async fn create_confirmation(mut req: Request, env: Env) -> Result<Response, WorkerError> {
     let mut body: CreateCoverageConfirmation = parse_json(&mut req).await?;
     body.validate()

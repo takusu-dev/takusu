@@ -82,7 +82,7 @@ pub async fn run(args: AgentRunArgs) -> Result<(), AppError> {
         let mut output = String::new();
         let mut last_asr = false;
         let result =
-            takusu_agent::runner::run_audio(Arc::clone(&session), false, args.yes, move |event| {
+            takusu_agent::runner::run_audio(Arc::clone(&session), args.yes, move |event| {
                 emit_stream_event(event, true, &mut output, &mut last_asr)
             })
             .await

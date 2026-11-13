@@ -1467,30 +1467,6 @@ mod tests {
         assert!(matches!(p, Presentation::Text { text } if text == "hi"));
     }
 
-    #[test]
-    fn recognized_kind_round_trips() {
-        let p = Presentation::CheckIn(check_in_card());
-        let encoded = serde_json::to_value(&p).unwrap();
-        // The wire form is internally tagged.
-        assert_eq!(encoded["type"], "check_in");
-        let decoded: Presentation = serde_json::from_value(encoded).unwrap();
-        assert_eq!(
-            serde_json::to_value(&decoded).unwrap(),
-            serde_json::to_value(&p).unwrap()
-        );
-    }
-
-    #[test]
-    fn text_presentation_round_trips() {
-        let p = Presentation::Text {
-            text: "こんにちは".into(),
-        };
-        let v = serde_json::to_value(&p).unwrap();
-        assert_eq!(v, json!({"type": "text", "text": "こんにちは"}));
-        let d: Presentation = serde_json::from_value(v).unwrap();
-        assert!(matches!(d, Presentation::Text { text } if text == "こんにちは"));
-    }
-
     /// The canonical wire fixtures in `src/fixtures/presentations.json` are
     /// shared with the mobile client; this round-trips each one so Rust and
     /// TypeScript parse the exact same encoding.
@@ -1511,15 +1487,6 @@ mod tests {
             // Every presentation must be able to render a voice template.
             assert!(!decoded.voice_template().is_empty());
         }
-    }
-
-    /// An unknown future-presentation tag must decode to `Text` and not fail,
-    /// which is the forward-compatibility contract for the shared fixtures.
-    #[test]
-    fn shared_fixture_unknown_tag_is_version_tolerant() {
-        let v: Presentation =
-            serde_json::from_str(r#"{"type":"future_kind","text":"fallback"}"#).unwrap();
-        assert!(matches!(v, Presentation::Text { text } if text == "fallback"));
     }
 
     // ── one-utterance capture readback (WI-15) ─────────────────────────

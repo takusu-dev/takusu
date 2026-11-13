@@ -24,7 +24,6 @@ takusu/
 │   ├── takusu-ical/        # iCalendar パーサー
 │   ├── takusu-habit/       # RRULE 展開エンジン
 │   ├── takusu-audio/       # 録音 + STT バックエンド + TTS トレイト
-│   ├── takusu-audio-cli/   # 音声 CLI
 │   ├── takusu-client/      # REST API クライアントライブラリ
 │   ├── takusu-cli/         # CLI クライアント (clap)
 │   ├── takusu-worker/      # Cloudflare Worker (Rust/WASM + D1)
@@ -55,13 +54,6 @@ cargo bench -p takusu-core               # ベンチマーク
 cargo run --example daily                # サンプル実行
 cargo run -p takusu-cli -- --help        # CLI クライアント
 cargo run -p takusu-local                # ローカルサーバー起動
-```
-
-### 音声 CLI
-
-```sh
-cargo run -p takusu-audio-cli -- record   # マイク録音
-cargo run -p takusu-audio-cli -- transcribe --backend sherpa --features sherpa audio.wav
 ```
 
 ### モバイルアプリ

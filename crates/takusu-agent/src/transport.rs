@@ -1162,7 +1162,7 @@ async fn authorize_action(
             // session can ask it.
             if action == QuickAction::Delay
                 && let Some(minutes) = body.value.snooze_minutes
-                && crate::contact_policy::should_ask_postpone_reason(minutes)
+                && crate::postpone::should_ask_postpone_reason(minutes)
             {
                 match state.planner_client.get_task(&body.value.task_id).await {
                     Ok(task) => {

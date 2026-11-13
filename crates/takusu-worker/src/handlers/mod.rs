@@ -1,8 +1,6 @@
 pub mod auth;
 pub mod comments;
 pub mod coverage;
-pub mod devices;
-pub mod events;
 pub mod habits;
 pub mod health;
 pub mod memory;

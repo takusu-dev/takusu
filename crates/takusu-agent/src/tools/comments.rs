@@ -37,9 +37,6 @@ impl<'a> From<&'a CommentRow> for CommentResponse<'a> {
 
 /// A task completion that deviated beyond 1σ, awaiting a single check-in
 /// question on the next turn. The user's answer is stored as a task comment.
-///
-/// This is the "next-turn prompt note" delivery mechanism for the overrun
-/// check-in (WI-3); the resident-agent event channel is future work.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct PendingCheckIn {
     pub task_id: String,
@@ -263,7 +260,7 @@ pub fn postpone_reason_prompt_section(queue: &mut [PendingPostponeReason]) -> St
     let lines = queue
         .iter()
         .map(|p| {
-            let question = crate::contact_policy::postpone_reason_check_in(&p.title);
+            let question = crate::postpone::postpone_reason_check_in(&p.title);
             format!("{}\n  理由を聞いて、回答を `add_comment` でそのタスクのコメントとして記録してください。", question)
         })
         .collect::<Vec<_>>()
@@ -503,13 +500,46 @@ mod tests {
     }
 
     #[test]
-    fn check_in_serde_round_trips_for_snapshot() {
-        let mut check = completion_overrun_check_in("t1", 1, "x", 60, Some(90), 10).unwrap();
-        check.delivered = true;
-        let json = serde_json::to_string(&check).unwrap();
-        let back: PendingCheckIn = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.task_id, "t1");
-        assert!(back.delivered);
+    fn retrying_a_postponement_does_not_duplicate_the_question() {
+        let pending = PendingPostponeReason {
+            task_id: "task-1".into(),
+            display_id: 1,
+            title: "来週の発表資料".into(),
+            snooze_minutes: 60,
+            delivered: false,
+        };
+        let mut queue = Vec::new();
+        enqueue_postpone_reason(&mut queue, pending.clone());
+        enqueue_postpone_reason(&mut queue, pending);
+
+        let prompt = postpone_reason_prompt_section(&mut queue);
+        assert_eq!(prompt.matches("来週の発表資料").count(), 1);
+        assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_task_removes_only_its_pending_reason_question() {
+        let mut queue = Vec::new();
+        for (id, title) in [
+            ("deleted-task", "削除するタスク"),
+            ("kept-task", "続けるタスク"),
+        ] {
+            enqueue_postpone_reason(
+                &mut queue,
+                PendingPostponeReason {
+                    task_id: id.into(),
+                    display_id: 1,
+                    title: title.into(),
+                    snooze_minutes: 60,
+                    delivered: false,
+                },
+            );
+        }
+        clear_postpone_reasons_for_task_ids(&mut queue, &["deleted-task".into()]);
+
+        let prompt = postpone_reason_prompt_section(&mut queue);
+        assert!(!prompt.contains("削除するタスク"));
+        assert!(prompt.contains("続けるタスク"));
     }
 
     #[test]

@@ -581,7 +581,7 @@ impl AgentSession {
                 continue;
             };
 
-            if !crate::contact_policy::should_ask_postpone_reason(minutes) {
+            if !crate::postpone::should_ask_postpone_reason(minutes) {
                 continue;
             }
 

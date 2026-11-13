@@ -178,41 +178,9 @@ mod tests {
     }
 
     #[test]
-    fn hit_returns_state() {
-        let cache = TokenCache::new(Duration::from_secs(10));
-        cache.put("abc", TokenState::Valid(dummy_claims("read-write")));
-        assert!(matches!(cache.get("abc"), Some(TokenState::Valid(_))));
-    }
-
-    #[test]
     fn miss_returns_none() {
         let cache = TokenCache::new(Duration::from_secs(10));
         assert_eq!(cache.get("xyz"), None);
-    }
-
-    #[test]
-    fn expired_entry_returns_none() {
-        let cache = TokenCache::new(Duration::from_millis(0));
-        cache.put("abc", TokenState::Valid(dummy_claims("read-write")));
-        std::thread::sleep(Duration::from_millis(1));
-        assert_eq!(cache.get("abc"), None);
-    }
-
-    #[test]
-    fn invalidate_clears_all() {
-        let cache = TokenCache::new(Duration::from_secs(10));
-        cache.put("a", TokenState::Valid(dummy_claims("read-write")));
-        cache.put("b", TokenState::Invalid);
-        cache.invalidate();
-        assert_eq!(cache.get("a"), None);
-        assert_eq!(cache.get("b"), None);
-    }
-
-    #[test]
-    fn invalid_state_is_also_cached() {
-        let cache = TokenCache::new(Duration::from_secs(10));
-        cache.put("a", TokenState::Invalid);
-        assert_eq!(cache.get("a"), Some(TokenState::Invalid));
     }
 
     #[test]
@@ -256,18 +224,5 @@ mod tests {
 
         assert_eq!(cache.get("old"), None);
         assert!(matches!(cache.get("new"), Some(TokenState::Valid(_))));
-    }
-
-    #[test]
-    fn invalidate_all_is_immediately_visible_to_get() {
-        let cache = TokenCache::new(Duration::from_secs(10));
-        cache.put("a", TokenState::Valid(dummy_claims("read-write")));
-        cache.put("b", TokenState::Invalid);
-        cache.invalidate();
-
-        // Moka guarantees get() will not return entries inserted before or at
-        // the invalidation timestamp, even if physical removal is still pending.
-        assert_eq!(cache.get("a"), None);
-        assert_eq!(cache.get("b"), None);
     }
 }

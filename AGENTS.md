@@ -1,60 +1,64 @@
-# AGENTS.md
+# Working on takusu
 
-## Agent Contract
+## Current product direction
 
-The agent must follow these rules on every task. When in doubt, ask the user
-before acting.
+Takusu is a planner with explicitly started voice conversations. The current
+plan is [doc/plan/button-voice-agent.md](doc/plan/button-voice-agent.md).
 
-- **Assign issues first**: The very first action on any issue handed to you
-  (an issue URL, "do #N", or any reference to an issue number) is to run
-  `./scripts/issue-assign.sh <N>` to claim it. Do this **before** reading the
-  issue body, exploring the codebase, or writing any code. If the script
-  reports `already-assigned` and exits non-zero, **stop immediately**: another
-  agent (or human) already owns it. Do not continue working on the issue.
-  Report the conflict to the user and ask how to proceed. This rule exists
-  because multiple agents share one GitHub account, so the assignee field is
-  the only reliable ownership signal.
-  See [`.devin/rules/agent-helpers.md`](./.devin/rules/agent-helpers.md).
-- **Create PRs for issues**: When the user provides an issue to close (e.g. an
-  issue URL or "do #N"), create a PR that closes it. Do not wait for a separate
-  "create PR" request.
-  See [`.devin/rules/pr-workflow.md`](./.devin/rules/pr-workflow.md).
-- **Version control**: Use Jujutsu (`jj`) for all mutations. Do not use `git` to
-  rewrite history.
-  See [`.devin/rules/pr-workflow.md`](./.devin/rules/pr-workflow.md).
-- **No surprise pushes**: Do not push to GitHub or create/update a PR unless the
-  user explicitly asks, an issue was provided to close, or an existing PR needs
-  updating.
-  See [`.devin/rules/pr-workflow.md`](./.devin/rules/pr-workflow.md).
-- **Notify on finish**: Send a desktop notification with `dunstify` once at the
-  end of a task, or when asking the user for input.
-  See [`.devin/rules/agent-helpers.md`](./.devin/rules/agent-helpers.md).
-- **Verify before finishing**: Run the checks appropriate to the changed code
-  (`cargo check --workspace`, `cargo nextest run --workspace`, `cargo clippy --workspace --all-targets --all-features`;
-  mobile `npm run lint`, `npx tsc --noEmit`, `npm run fmt:check`).
-- **Write the commit**: After finishing work, run `jj describe`. Commit messages
-  are present tense, lowercase first word, no trailing period.
-- **Rebase before push**: Never rewrite `main` or the target branch. Before
-  pushing, find the PR's target branch (default `main`; use `resident-agent` or
-  another branch if the PR targets it) and run
-  `jj git fetch && jj rebase -r @ -d <target-branch>`. Push with
-  `jj git push --change @`.
+- Keep normal user-configured task reminders, conversation sessions and approval.
+- Do not add resident evaluation, activity inference, wake-word listening,
+  proactive speech, evaluator heartbeats, leases or resident-device election.
+- Delete obsolete code, APIs, types, settings and tests together. Do not retain
+  compatibility shims solely for retired resident-agent clients.
+- Preserve task, schedule and work-history data unless the user requests otherwise.
+  Retired resident-only metadata can be discarded by migrations.
+- Historical plans describe history, not implementation requirements. Prefer
+  the current code and product plan over stale phase numbers or WI labels.
 
-## Detailed guidance
+## Work safely
 
-Read the relevant file before starting work on a topic:
+- Inspect the existing changes before editing; do not overwrite unrelated work.
+- Use Jujutsu (`jj`) for version-control mutations. Read-only Git commands are OK.
+- Do not push or create/update a PR unless asked, or given an issue to close.
+- For an explicitly supplied issue, first run `./scripts/issue-assign.sh <N>`.
+  If it reports `already-assigned`, stop and report the ownership conflict.
+  Issue work includes creating a PR with `Closes #N` unless told otherwise.
+- Before a push, fetch and rebase the working change onto the actual PR target;
+  never rewrite `main` or another target branch. See
+  [.devin/rules/pr-workflow.md](.devin/rules/pr-workflow.md).
+- Finish code work with `jj describe -m "<description>"`: present tense,
+  lowercase first word, no trailing period.
 
-| Topic | File |
-|-------|------|
-| PR / version control | [`.devin/rules/pr-workflow.md`](./.devin/rules/pr-workflow.md) |
-| Notifications, scripts, and skills | [`.devin/rules/agent-helpers.md`](./.devin/rules/agent-helpers.md) |
-| Project overview and tech stack | [`.devin/docs/project-overview.md`](./.devin/docs/project-overview.md) |
-| Project structure | [`.devin/docs/project-structure.md`](./.devin/docs/project-structure.md) |
-| Development environment and commands | [`.devin/docs/development-environment.md`](./.devin/docs/development-environment.md) |
-| Core planner (takusu-core) | [`.devin/docs/core-planner.md`](./.devin/docs/core-planner.md) |
-| Audio processing | [`.devin/docs/audio.md`](./.devin/docs/audio.md) |
-| Local API and architecture | [`.devin/docs/local-api.md`](./.devin/docs/local-api.md) |
-| CLI and HTTP client | [`.devin/docs/clients.md`](./.devin/docs/clients.md) |
-| Code style and brittle code | [`.devin/docs/code-style.md`](./.devin/docs/code-style.md) |
-| Agent implementation notes | [`.devin/docs/agent-implementation.md`](./.devin/docs/agent-implementation.md) |
-| Workspace dependencies | [`.devin/docs/dependencies.md`](./.devin/docs/dependencies.md) |
+## Verification
+
+Use Nix for native dependencies: `nix develop .#rust --command <command>`.
+Run checks appropriate to the changes, and report failures rather than hiding them.
+
+- Rust: `cargo check --workspace`, `cargo nextest run --workspace`,
+  `cargo clippy --workspace --all-targets --all-features`, and formatting.
+- Worker storage changes also require a `wasm32-unknown-unknown` check; a host
+  workspace check does not compile the D1 implementation.
+- Mobile: lint, `tsc --noEmit`, formatting and relevant Jest tests. Kotlin
+  changes require ktlint and, when available, Android compilation.
+- API changes: regenerate the OpenAPI/TypeScript contract with
+  `scripts/gen-openapi.sh`; check the shared client and consumers.
+- Test observable behavior and failure paths. Prefer a real collaborator when it
+  is cheap; fake external I/O boundaries, not the very workflow being tested.
+- Do not count a mock call, a no-panic smoke test, a copied private constant, or
+  a derived serde round-trip as sufficient coverage of a user-facing workflow.
+- For important regression tests, identify the defect they detect; when practical,
+  temporarily reintroduce that defect and verify the test fails, then restore it.
+- Keep fixtures deterministic, clean up global mocks, and assert that errors do
+  not destroy existing data or report false success.
+- Remove tests of deliberately deleted behavior rather than preserving obsolete
+  implementations or a permanent inventory of dead endpoints to satisfy them.
+
+Send one `dunstify "takusu agent" "<short result or question>"` notification
+when finished or when user input is needed.
+
+## Further guidance
+
+Read topic-specific documentation when it helps, not as an obligatory checklist.
+Project notes live under `.devin/docs/`; helper scripts are described in
+[.devin/rules/agent-helpers.md](.devin/rules/agent-helpers.md).
+Follow [mobile/AGENTS.md](mobile/AGENTS.md) when changing mobile code.

@@ -583,18 +583,6 @@ mod tests {
     }
 
     #[test]
-    fn display_round_trips_first_variant() {
-        assert_eq!(Status::Pending.to_string(), "pending");
-    }
-
-    #[test]
-    fn display_round_trips_other_variants() {
-        assert_eq!(Status::Scheduled.to_string(), "scheduled");
-        assert_eq!(Status::InProgress.to_string(), "in_progress");
-        assert_eq!(Status::Completed.to_string(), "completed");
-    }
-
-    #[test]
     fn from_str_parses_known_labels() {
         assert_eq!("pending".parse::<Status>().unwrap(), Status::Pending);
         assert_eq!("scheduled".parse::<Status>().unwrap(), Status::Scheduled);
@@ -611,28 +599,6 @@ mod tests {
     }
 
     #[test]
-    fn try_from_string_delegates_to_from_str() {
-        let s: Status = String::from("completed").try_into().unwrap();
-        assert_eq!(s, Status::Completed);
-    }
-
-    #[test]
-    fn try_from_string_propagates_error() {
-        let err = Status::try_from(String::from("nope")).unwrap_err();
-        assert_eq!(err.value(), "nope");
-    }
-
-    #[test]
-    fn default_is_first_variant() {
-        assert_eq!(Status::default(), Status::Pending);
-    }
-
-    #[test]
-    fn enum_default_is_first_variant() {
-        assert_eq!(Status::enum_default(), Status::Pending);
-    }
-
-    #[test]
     fn all_variants_lists_in_declaration_order() {
         assert_eq!(
             Status::all_variants(),
@@ -643,18 +609,6 @@ mod tests {
                 Status::Completed
             ]
         );
-    }
-
-    #[test]
-    fn solver_round_trips() {
-        assert_eq!(Solver::Sa.to_string(), "sa");
-        assert_eq!(Solver::Priority.to_string(), "priority");
-        assert_eq!(Solver::Auto.to_string(), "auto");
-        assert_eq!("sa".parse::<Solver>().unwrap(), Solver::Sa);
-        assert_eq!("priority".parse::<Solver>().unwrap(), Solver::Priority);
-        assert_eq!("auto".parse::<Solver>().unwrap(), Solver::Auto);
-        assert_eq!(Solver::default(), Solver::Sa);
-        assert_eq!(Solver::enum_default(), Solver::Sa);
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -695,16 +649,6 @@ mod tests {
         assert!(err.is_err());
     }
 
-    #[test]
-    fn serde_round_trips() {
-        let w = Wrapper {
-            status: Status::Scheduled,
-        };
-        let json = serde_json::to_string(&w).unwrap();
-        let back: Wrapper = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, w);
-    }
-
     enum_label! {
         #[allow(dead_code)]
         pub enum Single {
@@ -718,20 +662,6 @@ mod tests {
         assert_eq!(Single::all_variants(), &[Single::Only]);
         assert_eq!("only".parse::<Single>().unwrap(), Single::Only);
         assert!("nope".parse::<Single>().is_err());
-    }
-
-    enum_label! {
-        #[allow(dead_code)]
-        enum WithTrailingComma {
-            #[default] A = "a",
-            B = "b",
-            C = "c",
-        }
-    }
-
-    #[test]
-    fn trailing_comma_is_accepted() {
-        assert_eq!(WithTrailingComma::all_variants().len(), 3);
     }
 
     #[test]

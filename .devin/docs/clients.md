@@ -32,8 +32,7 @@ schedule operations are flat top-level verbs; lower-frequency domains are
   - Schedule verbs: `agenda [--day <date>]`, `plan [--from <dt>] [--until <dt>]
     [--tasks ref...] [--pin ref...] [--sleep s]`, `move <ref> <start_at>`,
     `unplan`
-  - Default with no subcommand: **`agenda`**. This replaces the previous
-    `takusu` → TUI behavior and is a breaking change for existing users.
+  - Default with no subcommand: **`agenda`**.
   - Noun groups: `habit {add, ls, show, edit, rm, pause, pauses {ls, rm},
     steps {ls, edit, set, check}}`, `memory {add, ls, show, edit, rm,
     search <q>, similar <title>}`, `skill {add, ls, show, edit, rm}`,
@@ -46,7 +45,7 @@ schedule operations are flat top-level verbs; lower-frequency domains are
   - Speaker: `speaker enroll --name <name> <audio.wav>...`,
     `speaker verify --name <name> <audio.wav>`, `speaker delete --name <name>`,
     `speaker list`
-  - Top level: `tui`, `web [--bind addr]`, `mcp`
+  - MCP server: `mcp`
 
 ### Agent
 

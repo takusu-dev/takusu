@@ -7,6 +7,13 @@ use crate::handlers::tokens::{json_created, json_ok, parse_json};
 use crate::models::SaveScheduleRequest;
 use takusu_contracts::Storage;
 
+pub async fn revision(_req: worker::Request, env: Env) -> Result<Response, WorkerError> {
+    let store = storage(&env)?;
+    json_ok(&takusu_contracts::ScheduleRevisionResponse {
+        revision: store.get_schedule_revision().await?,
+    })
+}
+
 pub async fn get(_req: worker::Request, env: Env) -> Result<Response, WorkerError> {
     let store = storage(&env)?;
     match store.get_schedule().await? {

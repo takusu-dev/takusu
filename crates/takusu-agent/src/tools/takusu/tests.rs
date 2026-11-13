@@ -10,14 +10,14 @@ use super::mutation::{
     MutationTool, Reschedule, RescheduleArgs, UpdateHabit, UpdateHabitArgs, UpdateTask,
     UpdateTaskArgs,
 };
-use super::read_tools::{GetHabit, GetSchedule, GetTask, HabitScheduledSpans, ListTasks};
-use crate::{ChangeOperation, InvalidArgsError, Tool, ToolError, TypedTool};
+use super::read_tools::{GetTask, HabitScheduledSpans};
+use crate::{ChangeOperation, InvalidArgsError, Tool, ToolError};
 use axum::{
     Json, Router,
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use takusu_client::{
@@ -25,53 +25,6 @@ use takusu_client::{
     ScheduleRow, SettingsResponse, TaskRow,
 };
 use takusu_types::{CommentAuthor, Quantity, TaskStatus, TaskStatusFilter};
-
-// ── test-only helpers (moved from common.rs and mutation.rs) ─────────────
-
-/// Parse `key` as either a single string or an array of display references.
-/// Strips leading `#` characters and deduplicates while preserving order.
-fn refs_from_args(
-    args: &serde_json::Map<String, Value>,
-    key: &str,
-) -> Result<Vec<String>, ToolError> {
-    fn non_empty_ref(key: &str, raw: &str) -> Result<String, ToolError> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return Err(ToolError::InvalidArgs(InvalidArgsError::new(
-                key,
-                "must not be empty",
-            )));
-        }
-        let r = strip_leading_hash(raw);
-        if r.is_empty() {
-            return Err(ToolError::InvalidArgs(InvalidArgsError::new(
-                key,
-                "must not be just '#'",
-            )));
-        }
-        Ok(r.to_string())
-    }
-
-    match args.get(key) {
-        Some(Value::String(s)) => Ok(vec![non_empty_ref(key, s)?]),
-        Some(Value::Array(arr)) => {
-            let mut refs = Vec::with_capacity(arr.len());
-            for value in arr {
-                let s = value.as_str().ok_or_else(|| {
-                    ToolError::InvalidArgs(InvalidArgsError::new(key, "must contain only strings"))
-                })?;
-                refs.push(non_empty_ref(key, s)?);
-            }
-            let mut seen = HashSet::new();
-            refs.retain(|r| seen.insert(r.clone()));
-            Ok(refs)
-        }
-        _ => Err(ToolError::InvalidArgs(InvalidArgsError::new(
-            key,
-            "must be a string or an array of strings",
-        ))),
-    }
-}
 
 fn task_row(
     id: &str,
@@ -158,23 +111,6 @@ fn step_row(id: &str, habit_id: &str, position: i64, title: &str) -> HabitStepRo
 }
 
 #[test]
-fn task_reference_schema_accepts_single_or_array() {
-    let client = Client::new("http://localhost", "");
-    let tool = GetTask {
-        client: client.clone(),
-        tz_cache: TimeZoneCache::new(client),
-    };
-    let schema = tool.parameters_schema();
-    assert_eq!(schema["required"], json!(["task_ref"]));
-    let alternatives = schema["properties"]["task_ref"]["anyOf"]
-        .as_array()
-        .expect("anyOf alternatives");
-    assert_eq!(alternatives.len(), 2);
-    assert!(alternatives.iter().any(|alt| alt["type"] == "string"));
-    assert!(alternatives.iter().any(|alt| alt["type"] == "array"));
-}
-
-#[test]
 fn task_reference_uses_global_or_habit_scoped_display_id() {
     let habit_id = "habit-uuid";
     let mut habit_map = HashMap::new();
@@ -185,70 +121,6 @@ fn task_reference_uses_global_or_habit_scoped_display_id() {
 
     let habit_task = task_row("task-2", 3, "habit task", Some(habit_id), &[]);
     assert_eq!(task_reference(&habit_task, &habit_map), "h7#3");
-}
-
-#[test]
-fn refs_from_args_parses_single_and_array_and_strips_hashes() {
-    let mut single = serde_json::Map::new();
-    single.insert("task_ref".into(), Value::String("#42".into()));
-    assert_eq!(refs_from_args(&single, "task_ref").unwrap(), vec!["42"]);
-
-    let mut array = serde_json::Map::new();
-    array.insert(
-        "task_ref".into(),
-        Value::Array(vec!["#1".into(), " h2#3 ".into(), "#1".into()]),
-    );
-    assert_eq!(
-        refs_from_args(&array, "task_ref").unwrap(),
-        vec!["1", "h2#3"]
-    );
-}
-
-#[test]
-fn refs_from_args_parses_habit_refs() {
-    let mut single = serde_json::Map::new();
-    single.insert("habit_ref".into(), Value::String("h1".into()));
-    assert_eq!(refs_from_args(&single, "habit_ref").unwrap(), vec!["h1"]);
-
-    let mut array = serde_json::Map::new();
-    array.insert(
-        "habit_ref".into(),
-        Value::Array(vec!["h1".into(), " h2 ".into(), "h1".into()]),
-    );
-    assert_eq!(
-        refs_from_args(&array, "habit_ref").unwrap(),
-        vec!["h1", "h2"]
-    );
-}
-
-#[test]
-fn refs_from_args_rejects_empty_or_hash_only_refs() {
-    for bad in ["", " ", "#", " # "] {
-        let mut single = serde_json::Map::new();
-        single.insert("task_ref".into(), Value::String(bad.into()));
-        assert!(refs_from_args(&single, "task_ref").is_err());
-    }
-
-    let mut array = serde_json::Map::new();
-    array.insert(
-        "task_ref".into(),
-        Value::Array(vec!["#42".into(), "#".into()]),
-    );
-    assert!(refs_from_args(&array, "task_ref").is_err());
-}
-
-#[test]
-fn get_habit_schema_accepts_single_or_array() {
-    let client = Client::new("http://localhost", "");
-    let tool = GetHabit { client };
-    let schema = tool.parameters_schema();
-    assert_eq!(schema["required"], json!(["habit_ref"]));
-    let alternatives = schema["properties"]["habit_ref"]["anyOf"]
-        .as_array()
-        .expect("anyOf alternatives");
-    assert_eq!(alternatives.len(), 2);
-    assert!(alternatives.iter().any(|alt| alt["type"] == "string"));
-    assert!(alternatives.iter().any(|alt| alt["type"] == "array"));
 }
 
 #[test]
@@ -531,54 +403,6 @@ fn normalize_normalizes_status_for_update_task() {
 }
 
 #[test]
-fn list_tasks_status_schema_has_enum() {
-    let client = Client::new("http://localhost", "");
-    let tool = ListTasks {
-        client: client.clone(),
-        tz_cache: TimeZoneCache::new(client),
-    };
-    let schema = tool.parameters_schema();
-    let values: Vec<String> =
-        serde_json::from_value(schema["properties"]["status"]["enum"].clone()).unwrap();
-    assert!(values.contains(&"completed".to_string()));
-    assert!(values.contains(&"pending".to_string()));
-    assert!(values.contains(&"overdue".to_string()));
-}
-
-#[test]
-fn update_task_status_schema_has_enum() {
-    let client = Client::new("http://localhost", "");
-    let tool = MutationTool::<UpdateTask>::new(client.clone(), TimeZoneCache::new(client));
-    let schema = tool.parameters_schema();
-    let values: Vec<String> =
-        serde_json::from_value(schema["properties"]["status"]["enum"].clone()).unwrap();
-    assert!(values.contains(&"completed".to_string()));
-}
-
-#[test]
-fn create_task_description_mentions_one_utterance_capture() {
-    let client = Client::new("http://localhost", "");
-    let tool = MutationTool::<CreateTask>::new(client.clone(), TimeZoneCache::new(client));
-    let desc = tool.description();
-    assert!(
-        desc.contains("quantity"),
-        "description should mention quantity: {desc}"
-    );
-    assert!(
-        desc.contains("avg_minutes"),
-        "description should mention estimate: {desc}"
-    );
-    assert!(
-        desc.contains("inferred_fields"),
-        "description should mention inferred_fields: {desc}"
-    );
-    assert!(
-        desc.contains("演習30題追加。金曜まで"),
-        "description should include capture example: {desc}"
-    );
-}
-
-#[test]
 fn change_summary_covers_all_kinds() {
     let create_task: CreateTaskArgs = serde_json::from_value(json!({
         "title": "演習30題追加", "end_at": "2026-07-30", "avg_minutes": 30,
@@ -778,20 +602,6 @@ fn format_display_datetime_args_converts_utc_fields_to_zoned() {
 // ── get_schedule range helpers ───────────────────────────────────────
 
 #[test]
-fn get_schedule_schema_has_from_to_and_no_overdue() {
-    let client = Client::new("http://localhost", "");
-    let tool = GetSchedule {
-        client: client.clone(),
-        tz_cache: TimeZoneCache::new(client),
-    };
-    let schema = tool.parameters_schema();
-    assert!(schema["properties"]["from"].is_object());
-    assert!(schema["properties"]["to"].is_object());
-    assert!(schema["properties"]["no_overdue"].is_object());
-    assert!(schema["required"].as_array().is_none_or(|v| v.is_empty()));
-}
-
-#[test]
 fn entry_in_range_keeps_overlapping_entries() {
     let tz = jiff::tz::TimeZone::UTC;
     let entry = json!({
@@ -926,10 +736,6 @@ async fn move_task_tool_proposes_move_with_existing_entry() {
                     seed: None,
                     warm_start: false,
                     plan_length_days: 14,
-                    device_priority: takusu_types::JsonString::new(vec![
-                        "desktop".to_string(),
-                        "android".to_string(),
-                    ]),
                 })
             }),
         );
@@ -973,10 +779,6 @@ fn settings_response() -> SettingsResponse {
         seed: None,
         warm_start: false,
         plan_length_days: 14,
-        device_priority: takusu_types::JsonString::new(vec![
-            "desktop".to_string(),
-            "android".to_string(),
-        ]),
     }
 }
 
@@ -1110,10 +912,6 @@ async fn habit_scheduled_spans_tool_lists_and_proposes() {
                     seed: None,
                     warm_start: false,
                     plan_length_days: 14,
-                    device_priority: takusu_types::JsonString::new(vec![
-                        "desktop".to_string(),
-                        "android".to_string(),
-                    ]),
                 })
             }),
         );
@@ -1282,7 +1080,7 @@ fn create_task_requires_mandatory_fields() {
 }
 
 #[tokio::test]
-async fn get_task_attaches_comment_timeline() {
+async fn get_task_resolves_references_and_attaches_comment_timeline() {
     let task = Arc::new(task_row("task-uuid", 42, "買い物", None, &[]));
     let task_for_get = task.as_ref().clone();
     let task_for_list = vec![task.as_ref().clone()];
@@ -1307,11 +1105,11 @@ async fn get_task_attaches_comment_timeline() {
     ];
 
     let app = Router::new()
-        .route("/api/tasks/{id}", get(move || async { Json(task_for_get) }))
+        .route("/api/tasks/42", get(move || async { Json(task_for_get) }))
         .route("/api/tasks", get(move || async { Json(task_for_list) }))
         .route("/api/habits", get(move || async { Json(habits) }))
         .route(
-            "/api/tasks/{id}/comments",
+            "/api/tasks/task-uuid/comments",
             get(move || async { Json(comments) }),
         )
         .route("/api/settings", get(|| async { Json(settings_response()) }));
@@ -1323,13 +1121,31 @@ async fn get_task_attaches_comment_timeline() {
     let client = Client::new(&format!("http://{addr}"), "");
     let tz_cache = TimeZoneCache::new(client.clone());
     let tool = crate::tool::Typed(GetTask { client, tz_cache });
-    let output = tool.call(json!({ "task_ref": ["#42"] })).await.unwrap();
-    let parsed: Value = serde_json::from_str(&output.content).unwrap();
-    let task_view = &parsed["tasks"][0];
-    assert_eq!(task_view["display_id"], 42);
-    assert_eq!(task_view["comment_count"], 2);
-    let attached = task_view["comments"].as_array().unwrap();
-    assert_eq!(attached.len(), 2);
-    assert_eq!(attached[0]["seq"], 1);
-    assert_eq!(attached[1]["author"], "user");
+    for references in [json!(" #42 "), json!(["#42", "42"])] {
+        let output = tool.call(json!({ "task_ref": references })).await.unwrap();
+        let parsed: Value = serde_json::from_str(&output.content).unwrap();
+        let tasks = parsed["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1, "one task per normalized reference");
+        assert_eq!(tasks[0]["display_id"], 42);
+        assert_eq!(tasks[0]["comment_count"], 2);
+        let attached = tasks[0]["comments"].as_array().unwrap();
+        assert_eq!(attached.len(), 2);
+        assert_eq!(attached[0]["seq"], 1);
+        assert_eq!(attached[1]["author"], "user");
+    }
+}
+
+#[tokio::test]
+async fn get_task_rejects_empty_references() {
+    let client = Client::new("http://127.0.0.1:0", "");
+    let tz_cache = TimeZoneCache::new(client.clone());
+    let tool = crate::tool::Typed(GetTask { client, tz_cache });
+
+    for references in [json!(" # "), json!([" ", "#"])] {
+        let result = tool.call(json!({ "task_ref": references })).await;
+        assert!(
+            matches!(result, Err(ToolError::InvalidArgs(InvalidArgsError::Field { ref field, .. })) if field == "task_ref"),
+            "expected a task_ref argument error, got {result:?}",
+        );
+    }
 }

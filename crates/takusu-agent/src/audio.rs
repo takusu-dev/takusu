@@ -164,9 +164,9 @@ pub struct AudioAdapter {
     speaker_verifier: Option<Arc<SpeakerVerifier>>,
     /// The most recently captured 16 kHz mono f32 samples. This is updated by
     /// `capture_utterance` and is used to verify the speaker for voice
-    /// confirmations and ambient-immediate commands.
+    /// confirmations.
     last_captured_samples: Vec<f32>,
-    /// Latency budget for the current/resident voice turn. Collected per turn
+    /// Latency budget for the current voice turn. Collected per turn
     /// and reported when the turn finishes. `Arc` so spawned TTS tasks can
     /// record checkpoints without borrowing `self`.
     latency: Arc<tokio::sync::Mutex<LatencyBudget>>,
@@ -289,9 +289,8 @@ impl AudioAdapter {
     /// Run the push-to-talk loop until interrupted or an unrecoverable error.
     ///
     /// Recording stops itself on VAD endpointing; pressing Enter on stdin also
-    /// cuts the active recording. `no_tts` mutes speech and `yes` auto-approves
-    /// any approval request.
-    pub async fn run(&mut self, no_tts: bool, yes: bool) -> Result<(), AgentError> {
+    /// cuts the active recording. `yes` auto-approves any approval request.
+    pub async fn run(&mut self, yes: bool) -> Result<(), AgentError> {
         // Single background thread that reads "Enter" from stdin and routes it
         // to the currently active recording's stop channel. This avoids spawning
         // a new thread per turn and prevents multiple readers from competing for
@@ -336,7 +335,7 @@ impl AudioAdapter {
             // reply is intentionally ignored because there is no session to
             // route it into.
             let (mut result, _barge_in) = self
-                .run_agent_turn(&text, !no_tts, InputPath::ExplicitVoiceSession)
+                .run_agent_turn(&text, true, InputPath::ExplicitVoiceSession)
                 .await?;
 
             if let Some(approval) = result.approval_request.as_ref() {
@@ -833,9 +832,7 @@ impl AudioAdapter {
     /// If `result` carries a voice-confirmable approval request, resolve it
     /// according to its approval layer. `VoiceConfirmed` requests are read back
     /// and require a closed-vocabulary yes/no that also passes speaker
-    /// verification. `AmbientImmediate` requests are verified against the
-    /// already-captured wake-word and then executed or downgraded to a screen
-    /// approval. Screen-required or unverified requests fall back to the
+    /// verification. Screen-required or unverified requests fall back to the
     /// surface/transport layer so the compact panel can render them.
     async fn resolve_voice_approval(
         &mut self,
@@ -851,47 +848,7 @@ impl AudioAdapter {
         };
 
         let layer = crate::approval_layers::classify_set(&request.changes, input_path);
-        if !layer.requires_voice_confirmation() && !layer.is_ambient_immediate() {
-            // ScreenRequired falls through to the surface; Immediate needs no
-            // further approval; VoiceConfirmed and AmbientImmediate are handled
-            // below.
-            return Ok(());
-        }
-
-        if layer.is_ambient_immediate() {
-            // The wake-word was already captured before this turn. Verify the
-            // speaker and either execute immediately or leave the approval on
-            // the surface for manual confirmation.
-            match self.verify_last_captured_speaker() {
-                Some(true) => {
-                    let approved = self
-                        .session
-                        .resolve_approval(&request.id, true, None)
-                        .await
-                        .map_err(|e| AudioError::Other(e.to_string()))?;
-                    result.changes = approved.changes;
-                    result.schedule_dirty |= approved.schedule_dirty;
-                    result.approval_request = None;
-                    result.presentation = approved.presentation.clone().or_else(|| {
-                        Some(crate::presentation::Presentation::Text {
-                            text: "承認しました。".into(),
-                        })
-                    });
-                    result.text = match &result.presentation {
-                        Some(p) => format!("承認しました。{}", p.voice_template()),
-                        None => "承認しました。".to_string(),
-                    };
-                    self.speak_text(&result.text).await?;
-                }
-                Some(false) | None => {
-                    result.text =
-                        "話者確認が取れなかったため、画面で承認をお待ちします。".to_string();
-                    result.presentation = Some(crate::presentation::Presentation::ChangeProposal(
-                        result.approval_request.clone().unwrap(),
-                    ));
-                    self.speak_text(&result.text).await?;
-                }
-            }
+        if !layer.requires_voice_confirmation() {
             return Ok(());
         }
 

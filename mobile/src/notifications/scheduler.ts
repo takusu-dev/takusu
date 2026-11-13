@@ -15,20 +15,11 @@ import { CHANNELS } from './channels';
 import { CATEGORY_TASK_IN_PROGRESS, CATEGORY_TASK_START } from './categories';
 import { dateKey, todayDateKey } from '@/src/utils/dateKey';
 import { getNotificationIconColor } from './theme';
-import { replayPlannerEvents } from './eventReplay';
 
 // Android has a ~64 notification limit for scheduled notifications.
 // We limit per-task notification batches (pre-start, start-overdue, end-time)
 // so the total stays under the platform limit.
 const MAX_SCHEDULED_PER_TYPE = 15;
-
-export interface AlarmEvaluationConfig {
-  workersUrl: string;
-  rootToken: string;
-  deviceId: string;
-  /** Preferred local `takusu-local` URL (e.g. `http://127.0.0.1:3838`). */
-  localUrl?: string;
-}
 
 export interface ScheduleData {
   tasks: TaskRow[];
@@ -37,7 +28,6 @@ export interface ScheduleData {
   tz?: string;
   /** Agent client for start-time check-in notifications (WI-4). */
   agentClient?: AgentClient;
-  alarmEvaluation?: AlarmEvaluationConfig;
 }
 
 const wallClockFormatterCache = new Map<string, Intl.DateTimeFormat | null>();
@@ -278,14 +268,6 @@ export async function rescheduleNotifications(
   await Notifications.cancelAllScheduledNotificationsAsync();
   const iconColor = color ?? (await getNotificationIconColor());
 
-  if (data.agentClient) {
-    try {
-      await replayPlannerEvents(data.agentClient, data.alarmEvaluation);
-    } catch (error) {
-      console.warn('Planner event replay failed', error);
-    }
-  }
-
   const scheduleMap = new Map<string, ScheduleEntry>();
   for (const e of schedule) scheduleMap.set(e.task_id, e);
 
@@ -327,16 +309,27 @@ export async function rescheduleNotifications(
     .sort((a, b) => a.entry.start_at.localeCompare(b.entry.start_at))
     .slice(0, MAX_SCHEDULED_PER_TYPE);
 
+  let checkIns: StartTimeNotification[] | undefined;
   if (
     data.agentClient &&
     (settings.preStartReminder || settings.startOverdue)
   ) {
-    // WI-4: use agent-issued start-time check-in cards with capabilities.
-    const checkIns = await data.agentClient.getStartTimeNotifications(
-      MAX_SCHEDULED_PER_TYPE,
-      'mobile',
-      data.tz,
-    );
+    try {
+      checkIns = await data.agentClient.getStartTimeNotifications(
+        MAX_SCHEDULED_PER_TYPE,
+        'mobile',
+        data.tz,
+      );
+    } catch (error) {
+      // Capabilities enhance a reminder; an unavailable agent must not remove
+      // ordinary reminders or prevent end-time notifications below.
+      console.warn(
+        'Start-time capabilities unavailable; using plain reminders',
+        error,
+      );
+    }
+  }
+  if (checkIns) {
     for (const n of checkIns) {
       if (!isTodayOrTomorrow(n.scheduled_at, data.tz)) {
         continue;
@@ -560,11 +553,10 @@ export async function rescheduleFromRaw(
   tz?: string,
   agentClient?: AgentClient,
   color?: string,
-  alarmEvaluation?: AlarmEvaluationConfig,
 ): Promise<void> {
   const schedule = scheduleJson ? parseSchedule(scheduleJson) : [];
   await rescheduleNotifications(
-    { tasks, schedule, settings, tz, agentClient, alarmEvaluation },
+    { tasks, schedule, settings, tz, agentClient },
     color,
   );
 }

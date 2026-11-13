@@ -2,7 +2,7 @@
   "name": "@takusu/client",
   "version": "0.20260725.2",
   "private": true,
-  "description": "Shared TypeScript client and types for the takusu REST API (mirrors the takusu-client Rust crate). Used by the mobile and web frontends.",
+  "description": "Shared TypeScript client and types for the takusu REST API (mirrors the takusu-client Rust crate). Used by the mobile app.",
   "files": [
     "dist"
   ],

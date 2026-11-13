@@ -32,10 +32,9 @@ refactoring, replace with `sqlx::query_builder` or array binding.
 
 ## ~~`TAKUSU_WORKERS_URL` `|` split hack~~ FIXED
 
-**Files:** `takusu-local/src/main.rs`, `takusu-cli/src/main.rs`,
-`takusu-web/src/lib.rs`
+**Files:** `takusu-local/src/main.rs`, `takusu-cli/src/main.rs`
 
-The `split('|').next()` workaround has been removed from all three call sites.
+The `split('|').next()` workaround has been removed from the call sites.
 `worker_url` is now treated as a single URL string. The 2nd+ `|`-separated
 segments were never used or documented, so dropping the split fixes URLs that
 contain `|` without losing any real functionality.

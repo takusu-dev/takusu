@@ -14,8 +14,6 @@ use crate::token_cache::TokenCache;
 use crate::validate::{Validate, parse_settings_timezone};
 
 mod dependency;
-mod devices;
-mod events;
 mod gcal;
 mod habit;
 mod habit_sync;
@@ -43,10 +41,6 @@ fn default_settings_row() -> SettingsRow {
         seed: None,
         warm_start: false,
         plan_length_days: 14,
-        device_priority: takusu_types::JsonString::new(vec![
-            "desktop".to_string(),
-            "android".to_string(),
-        ]),
         created_at: takusu_types::Timestamp::default(),
         updated_at: takusu_types::Timestamp::default(),
     }
@@ -70,6 +64,14 @@ impl TakusuApp {
     pub async fn update_workers_credentials(&self, url: &str, token: &str) -> Result<(), AppError> {
         self.storage
             .update_workers_credentials(url, token)
+            .await
+            .map_err(storage_to_app)
+    }
+
+    /// Revision used to detect stale schedule changes during a conversation.
+    pub async fn get_schedule_revision(&self) -> Result<i64, AppError> {
+        self.storage
+            .get_schedule_revision()
             .await
             .map_err(storage_to_app)
     }
@@ -370,7 +372,33 @@ impl TakusuApp {
         self.storage.health_check().await.map_err(storage_to_app)
     }
 
-    // ── Coverage trust state (WI-10 / WI-16) ──
+    // ── Coverage trust state ──
+
+    pub async fn get_coverage_evaluation(
+        &self,
+    ) -> Result<takusu_contracts::CoverageEvaluation, AppError> {
+        let mut coverage = self
+            .storage
+            .get_coverage_evaluation()
+            .await
+            .map_err(storage_to_app)?;
+        let tz = self.server_timezone().await?;
+        let start = takusu_types::Timestamp(
+            takusu_types::parse_date_expression("today", &tz, false)
+                .map_err(|e| AppError::Internal(format!("day start: {e}")))?,
+        );
+        let end = takusu_types::Timestamp(
+            takusu_types::parse_date_expression("today", &tz, true)
+                .map_err(|e| AppError::Internal(format!("day end: {e}")))?,
+        );
+        coverage.state = takusu_agent::coverage::compute_coverage(
+            &coverage,
+            takusu_types::Timestamp::now(),
+            start,
+            end,
+        );
+        Ok(coverage)
+    }
 
     pub async fn create_coverage_confirmation(
         &self,

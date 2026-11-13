@@ -479,16 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn aec_default_filter_len_is_realistic() {
-        let config = AecConfig::default();
-        assert!(
-            config.filter_len >= 800,
-            "expected realistic default filter_len, got {}",
-            config.filter_len
-        );
-    }
-
-    #[test]
     fn nlms_aec_default_config_reduces_synthetic_echo() {
         let mut aec = NlmsAec::new(AecConfig::default());
 

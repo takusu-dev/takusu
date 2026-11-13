@@ -13,7 +13,12 @@
 
 - **Task**: CRUD + batch create + iCal import (`/api/tasks`, `/api/tasks/batch`, `/api/tasks/import/ical`)
 - **Habit**: CRUD + batch create (`/api/habits`, `/api/habits/batch`)
-- **Schedule**: get/generate/reschedule/move/clear (`/api/schedule/*`)
+- **Schedule**: get/generate/reschedule/move/clear (`/api/schedule/*`), plus
+  `GET /api/schedule/revision` for stale-change detection in conversations
+- **Coverage**: `GET /api/coverage` supplies conversation/home trust state without
+  the retired resident evaluator snapshot
+- **Removed**: resident `/api/events/*` and `/api/devices/*` endpoints; planner
+  change SSE and conversation surface SSE are separate and remain supported
 - **Settings**: get/update (`/api/settings`) — tz, sleep_start, sleep_end
 - **Token**: issue/list/revoke (`/api/tokens`)
 - **Sync**: Google Calendar settings/OAuth/trigger (`/api/sync/*`)

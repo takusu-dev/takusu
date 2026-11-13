@@ -12,12 +12,6 @@ interface components$1 {
         AttachWorkSession: {
             task_id: string;
         };
-        ClaimEventRequest: {
-            device_id: string;
-        };
-        ClaimEventResponse: {
-            claimed: boolean;
-        };
         /**
          * @description Author of a task comment (`task_comments` table, WI-1).
          *
@@ -43,11 +37,6 @@ interface components$1 {
             /** Format: int64 */
             seq: number;
             task_id: string;
-        };
-        CommitEventsRequest: {
-            events: components$1['schemas']['EventLedgerInsert'][];
-            /** Format: int64 */
-            schedule_revision: number;
         };
         CompleteQuery: {
             /** Format: uint */
@@ -99,7 +88,7 @@ interface components$1 {
             unsettled_intervals: components$1['schemas']['UnsettledIntervalRow'][];
         };
         /**
-         * @description Coverage trust state consumed by the resident agent (WI-10).
+         * @description Coverage trust state for the current schedule.
          *
          *     Precedence is `bootstrap -> stale -> today-covered -> trusted`. A stale
          *     state triggers a settlement prompt; today-covered makes the current task
@@ -129,14 +118,6 @@ interface components$1 {
             source: string;
             start_at: components$1['schemas']['Timestamp'];
             timezone: string;
-        };
-        /** @description Request body for registering a new device. */
-        CreateDevice: {
-            id: string;
-            name: string;
-            platform: components$1['schemas']['DevicePlatform'];
-            /** Format: int64 */
-            priority?: number | null;
         };
         CreateHabit: {
             abandonability?: components$1['schemas']['Abandonability'] | null;
@@ -397,11 +378,6 @@ interface components$1 {
             /** Format: int64 */
             observed_revision: number;
         };
-        /** @description How a planner event should be delivered to a specific device. */
-        DeliveryMode: 'speak' | 'notify' | 'suppress' | 'defer_quiet_hours';
-        DeliveryModeResponse: {
-            mode: components$1['schemas']['DeliveryMode'];
-        };
         /**
          * @description Response for `GET /api/tasks/dependency-analysis` and the habit step
          *     variant (#355).
@@ -413,28 +389,6 @@ interface components$1 {
         DependencyNode: {
             id: string;
             title: string;
-        };
-        /**
-         * @description Platform kind for a registered device.
-         * @enum {string}
-         */
-        DevicePlatform: 'desktop' | 'android';
-        /** @description A registered device that may hold or contend for resident authority. */
-        DeviceRow: {
-            audio_service_running: boolean;
-            /** @description Timed contact suppression from a "ほっといて" action (WI-17). */
-            contact_suppress_until?: components$1['schemas']['Timestamp'] | null;
-            created_at: components$1['schemas']['Timestamp'];
-            evaluator_heartbeat_until?: components$1['schemas']['Timestamp'] | null;
-            evaluator_lease_until?: components$1['schemas']['Timestamp'] | null;
-            id: string;
-            name: string;
-            next_eval_at?: components$1['schemas']['Timestamp'] | null;
-            platform: components$1['schemas']['DevicePlatform'];
-            /** Format: int64 */
-            priority: number;
-            private_output_route: boolean;
-            updated_at: components$1['schemas']['Timestamp'];
         };
         /** @enum {string} */
         EstimatorBand: 'usual' | 'attention' | 'replan';
@@ -448,104 +402,6 @@ interface components$1 {
             revision: number;
             /** Format: double */
             survival_probability: number;
-        };
-        EvaluateEventsRequest: {
-            /** @default  */
-            device_id: string;
-        };
-        /** @description Estimator distribution snapshot for a single task. */
-        EvaluationEstimator: {
-            band?: components$1['schemas']['EstimatorBand'] | null;
-            /** Format: double */
-            mean_minutes: number;
-            next_crossing_time?: components$1['schemas']['Timestamp'] | null;
-            /** Format: int64 */
-            revision: number;
-            /** Format: double */
-            sigma_minutes: number;
-        };
-        /**
-         * @description Raw inputs for one consistent planner-event evaluation.
-         *
-         *     The storage backend collects these in a single atomic read (or as close to
-         *     atomic as the backend supports) so the pure evaluator receives a coherent
-         *     snapshot. The caller still supplies `now`, gap classification, and coverage.
-         */
-        EvaluationInputs: {
-            /**
-             * @description Coverage trust state for the current evaluation (WI-10).
-             * @default {
-             *       "confirmations": [],
-             *       "schedule_revision": 0,
-             *       "state": "bootstrap",
-             *       "unclassified_gaps": [],
-             *       "unsettled_intervals": []
-             *     }
-             */
-            coverage: components$1['schemas']['CoverageEvaluation'];
-            ledger: components$1['schemas']['EventLedgerRow'][];
-            progress: components$1['schemas']['EvaluationTaskProgress'][];
-            schedule: components$1['schemas']['ScheduleEntry'][];
-            /** Format: int64 */
-            schedule_revision: number;
-            tasks: components$1['schemas']['TaskRow'][];
-        };
-        /**
-         * @description Per-task progress for evaluation. Only in-progress tasks are included; the
-         *     estimator is pre-computed by the storage layer so callers do not have to
-         *     re-derive the fallback distribution.
-         */
-        EvaluationTaskProgress: {
-            estimator?: components$1['schemas']['EvaluationEstimator'] | null;
-            task_id: string;
-            /** Format: int64 */
-            total_active_minutes: number;
-        };
-        /**
-         * @description Delivery state persisted by the resident event ledger (WI-9).
-         * @enum {string}
-         */
-        EventDeliveryState: 'pending_delivery' | 'delivered' | 'deferred_quiet_hours' | 'acknowledged' | 'ignored' | 'resolved';
-        EventEvaluationResponse: {
-            due_events: unknown[];
-            next_eval_at?: string | null;
-        };
-        /** @description Values written when an evaluator commits a newly discovered event. */
-        EventLedgerInsert: {
-            /** Format: int64 */
-            distribution_revision?: number | null;
-            id: string;
-            kind: string;
-            observation_kind: string;
-            presentation: string;
-            /** Format: int64 */
-            schedule_revision: number;
-            task_id?: string | null;
-            urgency: string;
-        };
-        /**
-         * @description Storage representation of an immutable planner event.
-         *
-         *     Presentation and action templates remain JSON strings at this boundary so
-         *     `takusu-contracts` does not depend on `takusu-agent`.
-         */
-        EventLedgerRow: {
-            created_at: components$1['schemas']['Timestamp'];
-            delivered_at?: components$1['schemas']['Timestamp'] | null;
-            delivery_state: components$1['schemas']['EventDeliveryState'];
-            /** Format: int64 */
-            distribution_revision?: number | null;
-            id: string;
-            kind: string;
-            observation_kind: string;
-            presentation: string;
-            /** Format: int64 */
-            schedule_revision: number;
-            task_id?: string | null;
-            urgency: string;
-        };
-        EventListQuery: {
-            device_id?: string | null;
         };
         /** @description Request body for `POST /api/schedule/generate`. */
         GenerateSchedule: {
@@ -975,17 +831,6 @@ interface components$1 {
             /** @description Witness path `from → … → to` (endpoints included, length >= 3). */
             via: components$1['schemas']['DependencyNode'][];
         };
-        /** @description Request body for refreshing a desktop evaluator heartbeat. */
-        RefreshEvaluatorHeartbeat: {
-            device_id: string;
-            until: components$1['schemas']['Timestamp'];
-        };
-        /** @description Request body for reserving or renewing an Android evaluator lease. */
-        RefreshEvaluatorLease: {
-            device_id: string;
-            lease_until: components$1['schemas']['Timestamp'];
-            next_eval_at?: components$1['schemas']['Timestamp'] | null;
-        };
         /** @description Request body for `POST /api/schedule/reschedule`. */
         Reschedule: {
             from?: string | null;
@@ -996,21 +841,6 @@ interface components$1 {
             sleep: components$1['schemas']['SleepInput'];
             task_ids?: string[] | null;
             until?: string | null;
-        };
-        /** @description Result of resolving which device currently holds resident authority. */
-        ResidentAuthority: {
-            /**
-             * @description The resident device, or `None` when no device currently holds a valid
-             *     evaluator heartbeat or lease.
-             */
-            device_id?: string | null;
-            /** @description `true` when the requesting `candidate_id` is the resident authority. */
-            is_resident: boolean;
-            /**
-             * @description The next scheduled evaluation time advertised by the resident device,
-             *     when known.
-             */
-            next_eval_at?: components$1['schemas']['Timestamp'] | null;
         };
         SaveScheduleRequest: {
             entries: components$1['schemas']['ScheduleEntry'][];
@@ -1086,11 +916,6 @@ interface components$1 {
              */
             comfortable_minutes?: number | null;
             created_at: components$1['schemas']['Timestamp'];
-            /**
-             * @description デバイス優先度リスト。既定は desktop > android。
-             * @default ["desktop","android"]
-             */
-            device_priority: components$1['schemas']['JsonString'];
             id: string;
             /**
              * 459: 1 日の最大作業時間（分）。`None` または `0` の場合はデフォルトを使う。
@@ -1133,7 +958,7 @@ interface components$1 {
         /**
          * @description Atomically settle an elapsed-time interval and save the replanned schedule.
          *
-         *     Used by the resident agent settlement proposal (WI-18). The interval is
+         *     The interval is
          *     recorded as an unsettled interval with `settled_at` set, the schedule is
          *     replaced with the supplied preview, and a coverage confirmation is created
          *     for the new schedule revision so coverage returns to `today_covered`.
@@ -1233,10 +1058,6 @@ interface components$1 {
          * @enum {string}
          */
         Solver: 'sa' | 'priority' | 'auto';
-        /** @description Current speech capability for a device. */
-        SpeechCapability: {
-            can_speak_proactively: boolean;
-        };
         SplitResult: {
             original: components$1['schemas']['TaskRow'];
             remainder: components$1['schemas']['TaskRow'];
@@ -1262,15 +1083,6 @@ interface components$1 {
         };
         /** @enum {string} */
         SubjectType: '' | 'task' | 'habit' | 'skill' | 'schedule';
-        /** @description Request body for extending the contact suppression window on a device. */
-        SuppressDevice: {
-            /**
-             * Format: int64
-             * @description Suppression duration in minutes. Defaults to 60 minutes.
-             * @default 60
-             */
-            minutes: number;
-        };
         /** @description Response for `POST /api/sync/trigger`. */
         SyncTriggerResponse: {
             status: string;
@@ -1414,16 +1226,6 @@ interface components$1 {
             source: string;
             start_at: components$1['schemas']['Timestamp'];
         };
-        /** @description Request body for updating a registered device. */
-        UpdateDevice: {
-            audio_service_running?: boolean | null;
-            /** @description Extend or clear the timed contact suppression window (WI-17). */
-            contact_suppress_until?: components$1['schemas']['Timestamp'] | null;
-            name?: string | null;
-            /** Format: int64 */
-            priority?: number | null;
-            private_output_route?: boolean | null;
-        };
         UpdateGoogleCalSettings: {
             calendar_id?: string | null;
             client_id?: string | null;
@@ -1474,8 +1276,6 @@ interface components$1 {
              * Format: int64
              */
             comfortable_minutes?: number | null;
-            /** @description デバイス優先度リスト。`None` の場合は更新しない。 */
-            device_priority?: string[] | null;
             /**
              * 459: 1 日の最大作業時間（分）。`None` または `0` の場合はデフォルトを使う。
              * Format: int64
@@ -1827,7 +1627,7 @@ interface components$1 {
          *     path based on how the capability was issued.
          * @enum {string}
          */
-        InputPath: 'screen_capability' | 'notification_capability' | 'explicit_voice_session' | 'ambient_wake_word' | 'plain_text';
+        InputPath: 'screen_capability' | 'notification_capability' | 'explicit_voice_session' | 'plain_text';
         /** @description Where the user is in the fixed-order intake interview. */
         IntakeStage: 'not_started' | 'deadlines' | 'recurring' | 'complete';
         /** @description Saved state for an interruptible intake interview. */
@@ -1878,9 +1678,6 @@ interface components$1 {
         /**
          * @description A task completion that deviated beyond 1σ, awaiting a single check-in
          *     question on the next turn. The user's answer is stored as a task comment.
-         *
-         *     This is the "next-turn prompt note" delivery mechanism for the overrun
-         *     check-in (WI-3); the resident-agent event channel is future work.
          */
         PendingCheckIn: {
             /** Format: int64 */
@@ -2448,7 +2245,6 @@ type SplitResult = S['SplitResult'];
 type CommentRow = S['CommentRow'];
 type CreateComment = S['CreateComment'];
 type CommentAuthor = S['CommentAuthor'];
-type EvaluationInputs = S['EvaluationInputs'];
 type CoverageState = S['CoverageState'];
 type CoverageEvaluation = S['CoverageEvaluation'];
 type AgentTurnResult = S['TurnResultDto'];
@@ -2543,6 +2339,7 @@ declare class TakusuClient {
     createSkill(body: CreateSkill): Promise<SkillRow>;
     updateSkill(slug: string, body: UpdateSkill): Promise<SkillRow>;
     deleteSkill(slug: string): Promise<void>;
+    getCoverageEvaluation(): Promise<CoverageEvaluation>;
     workerHealthCheck(): Promise<{
         status: string;
     }>;
@@ -2552,7 +2349,6 @@ declare class TakusuClient {
     }): Promise<{
         ok: boolean;
     }>;
-    getEvaluationSnapshot(): Promise<EvaluationInputs>;
 }
 
-export { type AgentTurnResult, ApiError, type ApprovalResult, type AttachWorkSession, type ChangeOperation, type CommentAuthor, type CommentRow, type Completion, type ConvertWorkSession, type CoverageEvaluation, type CoverageState, type CreateComment, type CreateHabit, type CreateHabitScheduledSpan, type CreateSkill, type CreateTask, type DeleteAllGcalFailure, type DeleteAllGcalResponse, type DependencyAnalysisResponse, type DependencyNode, type EvaluationInputs, type GenerateSchedule, type GoogleCalEventMapping, type GoogleCalSettings, type HabitDetail, type HabitEstimateRequest, type HabitEstimateResult, type HabitEstimateSample, type HabitEstimateStep, type HabitPreviewRequest, type HabitPreviewTask, type HabitRow, type HabitScheduledSpanRow, type HabitStepInput, type HabitStepRow, type IcalImportResult, type MoveEntryRequest, type MoveEntryResponse, type OAuthCallbackResponse, type ProgressEventRow, type RecordWorkSessionProgress, type RedundantDependency, type RescheduleRequest, type ScheduleEntry, type ScheduleRow, type SettingsRow, type SkillRow, type SplitResult, type SplitTask, type StartWorkSession, type SyncTriggerResponse, TakusuClient, type TargetKind, type TaskQuery, type TaskRow, type TaskStatus, type TokenCreateResponse, type TokenRow, type UpdateGoogleCalSettings, type UpdateHabit, type UpdateSettings, type UpdateSkill, type UpdateTask, WINDOW_MODE_DAY, WINDOW_MODE_PERIOD, type WindowMode, type WorkSessionProgressResult, type WorkSessionRow, type components, parseDepends, parseDependsOn, parseHorizonTaskIds, parseSchedule };
+export { type AgentTurnResult, ApiError, type ApprovalResult, type AttachWorkSession, type ChangeOperation, type CommentAuthor, type CommentRow, type Completion, type ConvertWorkSession, type CoverageEvaluation, type CoverageState, type CreateComment, type CreateHabit, type CreateHabitScheduledSpan, type CreateSkill, type CreateTask, type DeleteAllGcalFailure, type DeleteAllGcalResponse, type DependencyAnalysisResponse, type DependencyNode, type GenerateSchedule, type GoogleCalEventMapping, type GoogleCalSettings, type HabitDetail, type HabitEstimateRequest, type HabitEstimateResult, type HabitEstimateSample, type HabitEstimateStep, type HabitPreviewRequest, type HabitPreviewTask, type HabitRow, type HabitScheduledSpanRow, type HabitStepInput, type HabitStepRow, type IcalImportResult, type MoveEntryRequest, type MoveEntryResponse, type OAuthCallbackResponse, type ProgressEventRow, type RecordWorkSessionProgress, type RedundantDependency, type RescheduleRequest, type ScheduleEntry, type ScheduleRow, type SettingsRow, type SkillRow, type SplitResult, type SplitTask, type StartWorkSession, type SyncTriggerResponse, TakusuClient, type TargetKind, type TaskQuery, type TaskRow, type TaskStatus, type TokenCreateResponse, type TokenRow, type UpdateGoogleCalSettings, type UpdateHabit, type UpdateSettings, type UpdateSkill, type UpdateTask, WINDOW_MODE_DAY, WINDOW_MODE_PERIOD, type WindowMode, type WorkSessionProgressResult, type WorkSessionRow, type components, parseDepends, parseDependsOn, parseHorizonTaskIds, parseSchedule };

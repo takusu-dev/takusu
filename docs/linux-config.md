@@ -1,17 +1,17 @@
 # Linux 版 takusu の設定（TOML）
 
-この文書は、Linux 上で動作する `takusu-cli`、`takusu-agent`、`takusu-desktop`、`takusu-web`、`takusu-local` 関連の設定ファイルをまとめたリファレンスです。
+この文書は、Linux 上で動作する `takusu-cli`、`takusu-agent`、`takusu-local` 関連の設定ファイルをまとめたリファレンスです。
 
 ## 設定ファイルの置き場
 
 各コンポーネントは XDG Base Directory 仕様に従い、設定ファイルを `~/.config/takusu/` 以下に探します。
 
 - `~/.config/takusu/config.toml`
-  - `takusu-cli`、`takusu-web`、`takusu-desktop` が共有で読みます。
+  - `takusu-cli` が読みます。
   - `takusu-local` 単体プロセスは **このファイルを読みません**。
     環境変数で設定します。
 - `~/.config/takusu/agent.toml`
-  - `takusu-agent`（CLI の `takusu agent`、デスクトップのエージェント、Android ネイティブ層）が読みます。
+  - `takusu-agent`（CLI の `takusu agent`、Android ネイティブ層）が読みます。
 
 `XDG_CONFIG_HOME` が設定されている場合は、そちらを優先します。
 
@@ -23,17 +23,11 @@ Linux 版のバイナリは、ライブラリとして `takusu-local-lib` と `t
 - `takusu-cli`
   - スケジュール操作では `takusu-local-lib` の `TakusuApp` を直接使います。
   - `takusu agent` 実行時は、`takusu-local` のルーターをプロセス内で起動し、その上で `takusu-agent` を動かします。
-- `takusu-desktop`
-  - 常駐デーモンとして、`takusu-local` と `takusu-agent` をプロセス内に埋め込んで動作します。
-  - `desktop.local_url` が空の場合、起動時に内部の `takusu-local` を自動で立ち上げます。
 - `takusu-local`
   - サーバーとして単独で動かすためのエントリポイントです。
   - 現状では環境変数のみで設定し、`config.toml` は読みません。
 
-## 共有設定 `~/.config/takusu/config.toml`
-
-以下のキーは `takusu-cli` と `takusu-web` の両方で解釈されます。
-`[desktop]` テーブルは `takusu-desktop` 専用です。
+## CLI 設定 `~/.config/takusu/config.toml`
 
 ```toml
 # ストレージバックエンド: "sqlite" または "workers"
@@ -59,24 +53,9 @@ tz = "Asia/Tokyo"
 # 睡眠時間帯（プランナーがスケジュールを入れない時間）
 sleep_start = "22:00"
 sleep_end = "06:00"
-
-# takusu-web のみが読むキー
-bind = "127.0.0.1:3000"
-
-[desktop]
-# テーマ: "light", "dark", "catppuccin", "aura-soft-dark"
-theme = "light"
-
-# 既存の takusu-local サーバ URL
-# 空の場合、デスクトップが内部に takusu-local を起動します
-local_url = ""
-
-# ローカル API 用 Bearer トークン
-# 空の場合は TAKUSU_TOKEN または TAKUSU_TOKEN_FILE から読みます
-token = ""
 ```
 
-### 主要な共有キーの既定値
+### 主要なキーの既定値
 
 | キー | 既定値 | 備考 |
 |------|--------|------|
@@ -228,11 +207,10 @@ verify_threshold = 0.5
 
 #### 音声承認（Voice Approval）
 
-音声対話では、操作の重要度に応じて 4 段階の承認レイヤーが使われます。
-`AmbientImmediate` と `VoiceConfirmed` の操作は、話者確認（speaker verification）を通過する必要があります。
+音声対話では、操作の重要度に応じて 3 段階の承認レイヤーが使われます。
+`VoiceConfirmed` の操作には話者確認（speaker verification）が必要です。
 
 - `Immediate`: 画面や通知経由の安全な操作、または声紋確認済みの継続セッション
-- `AmbientImmediate`: ウェイクワードによる `start` / `pause`（話者確認必須）
 - `VoiceConfirmed`: 変更内容の読み上げ＋ユーザーが「はい」と応答＋話者確認
 - `ScreenRequired`: 削除、スケジュール全体の変更など、画面承認が必要な操作
 
@@ -278,19 +256,15 @@ takusu speaker delete --name default
 
 ### 共有設定
 
-以下は `takusu-cli`、`takusu-local`（単体）、`takusu-web`、`takusu-desktop` などで解釈される環境変数です。
+以下は `takusu-cli` や `takusu-local`で解釈される環境変数です。
 
 - `TAKUSU_STORAGE`: `sqlite` または `workers`
 - `TAKUSU_DB`: SQLite 接続文字列
 - `TAKUSU_BIND`: サーバの bind アドレス
 - `TAKUSU_WORKERS_URL` または `TAKUSU_WORKER_URL`: Worker URL
 - `TAKUSU_JWT_SECRET`: JWT 署名用シークレット
-- `TAKUSU_JWT_SECRET_FILE`: シークレットを読むファイルパス
 - `TAKUSU_ROOT_TOKEN`: root トークン
 - `TAKUSU_WORKERS_TOKEN`: Worker / ローカル用トークン
-- `TAKUSU_WORKERS_TOKEN_FILE`: トークンを読むファイルパス
-- `TAKUSU_TOKEN`: `takusu-desktop` が使う Bearer トークン
-- `TAKUSU_TOKEN_FILE`: 同上、ファイルから読み込み
 - `TAKUSU_TIMEZONE`: `takusu-cli` の `--tz` と同じ
 - `TAKUSU_MODEL_CACHE_DIR`: Sherpa-ONNX / 話者埋め込みモデルのキャッシュ先。未設定時は `~/.cache/takusu/models`
 - `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`: モデルキャッシュ、声紋データ、設定ファイルの基準ディレクトリ
@@ -304,11 +278,6 @@ export TAKUSU_AGENT__LLM__BASE_URL="https://api.openai.com/v1"
 export TAKUSU_AGENT__LLM__MODEL="gpt-4.1-mini"
 export TAKUSU_AGENT__LLM__API_KEY_ENV="OPENAI_API_KEY"
 ```
-
-### デスクトップ設定
-
-- `TAKUSU_DESKTOP_THEME`: `light`, `dark`, `catppuccin`, `aura-soft-dark`
-- `TAKUSU_DESKTOP_LOCAL_URL`: 既存の `takusu-local` URL
 
 ## CLI からの設定操作
 
@@ -417,7 +386,5 @@ workers_token = "<your-worker-token>"
 推奨される方法は以下のいずれかです。
 
 - 環境変数（`TAKUSU_LLM_API_KEY`, `CARTESIA_API_KEY` など）を使う。
-- Nix/Home Manager では `services.takusu-desktop` の `jwtSecretFile` / `tokenFile` を使う。
-- `takusu-desktop` では `TAKUSU_TOKEN_FILE` や `TAKUSU_JWT_SECRET_FILE` でファイルから読み込む。
 
 `~/.config/takusu` 以下のファイルパーミッションは `600` 以上に制限することを推奨します。

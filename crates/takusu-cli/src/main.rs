@@ -245,17 +245,6 @@ enum Commands {
     /// MCP server over stdio.
     #[cfg(feature = "mcp")]
     Mcp,
-
-    /// Launch the interactive TUI.
-    Tui,
-
-    /// Launch the web UI server (localhost).
-    #[cfg(feature = "web")]
-    Web {
-        /// Bind address (overrides config / TAKUSU_BIND), e.g. 127.0.0.1:3000
-        #[arg(long)]
-        bind: Option<String>,
-    },
 }
 
 // ── Top-level task verbs ─────────────────────────────────────────────────
@@ -1298,17 +1287,6 @@ fn main() {
             _ => {}
         }
 
-        // The web subcommand runs its own server (building its own app from the
-        // shared config), so dispatch it before the CLI constructs storage.
-        #[cfg(feature = "web")]
-        if let Commands::Web { bind } = &cmd {
-            if let Err(e) = takusu_web::run(bind.clone()).await {
-                eprintln!("Error: {e}");
-                process::exit(1);
-            }
-            return;
-        }
-
         let tz_str = cli.tz.clone().or(cfg.tz.clone()).unwrap_or_else(|| "UTC".into());
 
         // Build local config from CLI config and environment overrides
@@ -1424,15 +1402,6 @@ async fn run(
         Commands::Speaker { command } => speaker::run_speaker(command).await?,
         #[cfg(feature = "mcp")]
         Commands::Mcp => mcp::run(app).await?,
-        Commands::Tui => {
-            takusu_tui::run(app, tz)
-                .await
-                .map_err(|e| AppError::Internal(e.to_string()))?;
-        }
-        #[cfg(feature = "web")]
-        Commands::Web { .. } => {
-            unreachable!("web subcommand is handled before run()")
-        }
     }
     Ok(())
 }

@@ -1,5 +1,8 @@
 # takusu Resident Planner Agent Implementation Plan
 
+Superseded on 2026-11-13 by [the button-activated voice agent plan](button-voice-agent.md).
+The remaining resident-agent phases are discontinued.
+
 ## Summary
 
 Implement the resident planner agent defined in `../resident-agent.md`: an agent whose job is to

@@ -3,8 +3,7 @@ use std::sync::Arc;
 use crate::llm::build_llm_client;
 use crate::tools::takusu::{TimeZoneCache, register_tools};
 use crate::{
-    AgentConfig, AgentError, AgentSession, StubUserInputProvider, ToolRegistry, TurnResult,
-    UserInputProvider,
+    AgentConfig, AgentError, AgentSession, StubUserInputProvider, ToolRegistry, UserInputProvider,
 };
 use takusu_client::Client;
 
@@ -39,14 +38,9 @@ pub fn build_session_with_provider(
     ))
 }
 
-pub async fn run_text(session: &AgentSession, text: &str) -> Result<TurnResult, AgentError> {
-    session.run_turn(text).await
-}
-
 #[cfg(feature = "audio-device")]
 pub async fn run_audio<E>(
     session: Arc<AgentSession>,
-    no_tts: bool,
     yes: bool,
     on_event: E,
 ) -> Result<(), AgentError>
@@ -55,7 +49,7 @@ where
 {
     use crate::audio::AudioAdapter;
     let mut adapter = AudioAdapter::new(session).await?.with_events(on_event);
-    adapter.run(no_tts, yes).await
+    adapter.run(yes).await
 }
 
 /// Run a continuous voice session against a real microphone, routing streaming
@@ -92,10 +86,6 @@ where
     use crate::voice_session::VoiceSession;
     let input_path = match origin {
         crate::voice_session::InputOrigin::Voice => InputPath::ExplicitVoiceSession,
-        // Phase 4: the runner maps ambient origins to the correct input path,
-        // but the wake-word capture pipeline that produces `Ambient` origins is
-        // not wired yet.
-        crate::voice_session::InputOrigin::Ambient => InputPath::AmbientWakeWord,
         crate::voice_session::InputOrigin::Text => InputPath::PlainText,
         crate::voice_session::InputOrigin::Background => InputPath::NotificationCapability,
     };

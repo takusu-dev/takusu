@@ -102,6 +102,13 @@ function stateLabel(snapshot: SurfaceSnapshot | null): string {
   }
 }
 
+interface ButtonCapture {
+  start: Promise<void>;
+  stop?: Promise<string>;
+  finishing: boolean;
+  cancelled: boolean;
+}
+
 interface ButtonPosition {
   x: number;
   y: number;
@@ -287,17 +294,11 @@ export function ResidentAgentButton({
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
 
-  // If the idle timeout or an explicit stop ends the session while the
-  // microphone is open, stop recording so the user is not left holding the
-  // button with no active session.
-  useEffect(() => {
-    if (!sessionActive && recording.value) {
-      recording.value = false;
-      setIsRecording(false);
-      setEndpointingEnabled(false);
-      stopAndTranscribe().catch(() => {});
-    }
-  }, [sessionActive, recording.value, setIsRecording]);
+  const mountedRef = useRef(true);
+  const captureRef = useRef<ButtonCapture | null>(null);
+  const panelVisibleRef = useRef(false);
+  const sessionActiveRef = useRef(sessionActive);
+  sessionActiveRef.current = sessionActive;
 
   const openAgent = useCallback(() => {
     if (pathname === '/agent') return;
@@ -323,24 +324,72 @@ export function ResidentAgentButton({
     }
   }, []);
 
+  // Startup and stop must be serialized: stopping while permission/configure
+  // is pending can otherwise finish before the native microphone actually opens.
+  const stopCapture = useCallback((capture: ButtonCapture) => {
+    capture.stop ??= capture.start.then(() => stopAndTranscribe());
+    return capture.stop;
+  }, []);
+
+  const cancelRecording = useCallback(() => {
+    const capture = captureRef.current;
+    if (!capture || capture.cancelled) return;
+    capture.cancelled = true;
+    recording.value = false;
+    setIsRecording(false);
+    stopSession();
+    setEndpointingEnabled(false);
+    void stopCapture(capture)
+      .catch(() => {})
+      .finally(() => {
+        if (captureRef.current === capture) captureRef.current = null;
+      });
+  }, [recording, setIsRecording, stopCapture, stopSession]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearLongPressTimer();
+      cancelRecording();
+    };
+  }, [agentClient, clearLongPressTimer, cancelRecording]);
+
+  // Timeout/external stop invalidates in-flight transcription as well as capture.
+  useEffect(() => {
+    if (!sessionActive) cancelRecording();
+  }, [sessionActive, cancelRecording]);
+
+  useEffect(() => {
+    if (pathname === '/agent' || pathname === '/task/add') {
+      clearLongPressTimer();
+      cancelRecording();
+    }
+  }, [pathname, clearLongPressTimer, cancelRecording]);
+
   const beginRecording = useCallback(async () => {
-    if (recording.value || !agentClient) return;
+    if (!mountedRef.current || captureRef.current || !agentClient) return;
+    const capture: ButtonCapture = {
+      start: Promise.resolve(),
+      finishing: false,
+      cancelled: false,
+    };
+    captureRef.current = capture;
     recording.value = true;
     setIsRecording(true);
     startSession();
     setEndpointingEnabled(true);
+    capture.start = startRecording();
     try {
-      await startRecording();
-      // The user may have released while we were waiting for permissions or
-      // audio setup. If recording was cancelled, do not report listening.
-      if (!recording.value) return;
+      await capture.start;
+      if (!mountedRef.current || capture.cancelled || capture.finishing) return;
       await reportAudio('listening');
     } catch {
+      if (captureRef.current !== capture || capture.cancelled) return;
+      captureRef.current = null;
       recording.value = false;
       setIsRecording(false);
-      if (sessionActive) {
-        stopSession();
-      }
+      stopSession();
       setEndpointingEnabled(false);
     }
   }, [
@@ -349,43 +398,44 @@ export function ResidentAgentButton({
     setIsRecording,
     recording,
     startSession,
-    sessionActive,
     stopSession,
   ]);
 
   const finishRecording = useCallback(async () => {
-    if (!recording.value) return;
+    const capture = captureRef.current;
+    if (!capture || capture.finishing || capture.cancelled) return;
+    capture.finishing = true;
     recording.value = false;
     setIsRecording(false);
     try {
-      const transcript = await stopAndTranscribe();
-      if (agentClient) {
-        await reportAudio('transcribing');
-      }
+      const transcript = await stopCapture(capture);
+      if (!mountedRef.current || capture.cancelled) return;
+      await reportAudio('transcribing');
+      if (!mountedRef.current || capture.cancelled) return;
       if (transcript.trim()) {
         setSurfaceTranscript(transcript);
         setSurfaceSessionId(undefined);
+        panelVisibleRef.current = true;
         setPanelVisible(true);
       } else {
-        // No speech detected; a continuous session ends rather than waiting
-        // forever for an unattended microphone.
         setSurfaceTranscript('');
-        if (sessionActive) {
-          stopSession();
-          setEndpointingEnabled(false);
-        }
+        stopSession();
+        setEndpointingEnabled(false);
       }
     } catch {
-      // ignore
+      if (!mountedRef.current || capture.cancelled) return;
+      stopSession();
+      setEndpointingEnabled(false);
+    } finally {
+      if (captureRef.current === capture) captureRef.current = null;
     }
-  }, [
-    agentClient,
-    reportAudio,
-    setIsRecording,
-    recording,
-    sessionActive,
-    stopSession,
-  ]);
+  }, [reportAudio, setIsRecording, recording, stopCapture, stopSession]);
+
+  const cancelGesture = useCallback(() => {
+    released.value = true;
+    clearLongPressTimer();
+    cancelRecording();
+  }, [released, clearLongPressTimer, cancelRecording]);
 
   const startLongPressTimer = useCallback(() => {
     clearLongPressTimer();
@@ -416,7 +466,6 @@ export function ResidentAgentButton({
     didSlide.value = false;
     routed.value = false;
     released.value = false;
-    recording.value = false;
     startTime.value = 0;
   }, [
     clearLongPressTimer,
@@ -425,7 +474,6 @@ export function ResidentAgentButton({
     didSlide,
     routed,
     released,
-    recording,
     startTime,
   ]);
 
@@ -480,6 +528,7 @@ export function ResidentAgentButton({
       reset();
       return;
     }
+    if (captureRef.current?.finishing) return;
     if (recording.value) {
       finishRecording();
       return;
@@ -525,12 +574,17 @@ export function ResidentAgentButton({
   ]);
 
   const closePanel = useCallback(() => {
+    panelVisibleRef.current = false;
+    cancelRecording();
+    stopSession();
+    setEndpointingEnabled(false);
     setPanelVisible(false);
     setSurfaceTranscript('');
     setSurfaceSessionId(undefined);
-  }, []);
+  }, [cancelRecording, stopSession]);
 
   const onPanelComplete = useCallback(() => {
+    if (!mountedRef.current || !panelVisibleRef.current) return;
     // The surface turn has finished; keep the panel open so the user can read
     // the result, but clear the transcript so a new turn can start.
     setSurfaceTranscript('');
@@ -541,10 +595,10 @@ export function ResidentAgentButton({
     }
     // A continuous voice session re-arms the microphone after each turn so the
     // user can keep talking (multi-turn continuation).
-    if (sessionActive) {
+    if (sessionActiveRef.current) {
       beginRecording();
     }
-  }, [sessionActive, beginRecording]);
+  }, [beginRecording]);
 
   const surfaceSpec = useMemo(
     () => ({
@@ -632,13 +686,14 @@ export function ResidentAgentButton({
         .onFinalize((_e, success) => {
           'worklet';
           if (!success) {
-            runOnJS(release)();
+            runOnJS(cancelGesture)();
           }
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       hapticLight,
       openTaskAdd,
+      cancelGesture,
       clearLongPressTimer,
       startLongPressTimer,
       setStartTime,

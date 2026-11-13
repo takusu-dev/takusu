@@ -1,40 +1,36 @@
+// Exercise the real handler and scheduler together. Only native/HTTP boundaries
+// are replaced: assertions describe task state and the notification tray/queue.
 jest.resetModules();
 
-jest.doMock('expo-notifications', () => ({}));
-
-jest.doMock('@/src/notifications/scheduler', () => ({
-  postInProgressNotification: jest.fn(),
-  dismissInProgressNotification: jest.fn(),
-  dismissTaskNotifications: jest.fn(),
-  cancelScheduledTaskNotifications: jest.fn(),
-  cancelScheduledStartNotifications: jest.fn(),
-  postResultNotification: jest.fn(),
+jest.doMock('@react-native-async-storage/async-storage', () => ({
+  getItem: async () => null,
 }));
-
 jest.doMock('@sentry/react-native', () => ({
-  withScope: jest.fn((cb: (scope: any) => void) =>
-    cb({ setTag: jest.fn(), setExtra: jest.fn() }),
-  ),
+  withScope: (cb: (scope: any) => void) =>
+    cb({ setTag: () => {}, setExtra: () => {} }),
   captureException: jest.fn(),
 }));
+jest.doMock('expo-linking', () => ({
+  createURL: (path: string, { queryParams }: any) =>
+    `takusu://${path}?taskId=${encodeURIComponent(queryParams.taskId)}`,
+  openURL: jest.fn(),
+}));
 
-jest.doMock('@/src/components/haptics', () => ({
-  haptic: {
-    medium: jest.fn(),
-    success: jest.fn(),
-    warning: jest.fn(),
+const tray = new Map<string, any>();
+const pending = new Map<string, any>();
+let sequence = 0;
+jest.doMock('expo-notifications', () => ({
+  getPresentedNotificationsAsync: async () => [...tray.values()],
+  dismissNotificationAsync: async (id: string) => tray.delete(id),
+  getAllScheduledNotificationsAsync: async () => [...pending.values()],
+  cancelScheduledNotificationAsync: async (id: string) => pending.delete(id),
+  scheduleNotificationAsync: async (request: any) => {
+    const identifier = `result-${++sequence}`;
+    tray.set(identifier, { request: { identifier, ...request } });
+    return identifier;
   },
 }));
 
-const Sentry = require('@sentry/react-native');
-const {
-  postInProgressNotification,
-  dismissInProgressNotification,
-  dismissTaskNotifications,
-  cancelScheduledTaskNotifications,
-  cancelScheduledStartNotifications,
-  postResultNotification,
-} = require('@/src/notifications/scheduler');
 const {
   handleActionButtonResponse,
 } = require('@/src/notifications/actionHandler');
@@ -42,233 +38,266 @@ const {
   ACTION_START,
   ACTION_DONE,
   ACTION_CANCEL,
+  ACTION_RESCHEDULE,
+  CATEGORY_TASK_START,
 } = require('@/src/notifications/categories');
+const { CHANNELS } = require('@/src/notifications/channels');
+const { captureException } = require('@sentry/react-native');
+const Linking = require('expo-linking');
 
-const mockUpdateTask = jest.fn();
-const mockGetTask = jest.fn();
+const capability = {
+  id: 'start-capability',
+  action: 'start',
+  device_id: 'mobile',
+  task_id: 'task-1',
+  expires_at: '2026-11-14T10:00:00Z',
+  input_path: 'notification_capability',
+  one_shot: true,
+};
 
-function makeResponse(actionId: string, overrides: any = {}) {
+function response(actionIdentifier: string, card = false, cap = capability) {
   return {
-    actionIdentifier: actionId,
+    actionIdentifier,
     notification: {
       request: {
-        identifier: 'notif-1',
+        identifier: 'start-1',
         content: {
-          title: '実行中: テストタスク',
-          data: { taskId: 'task-1' },
+          title: '実行中: 設計',
+          data: {
+            taskId: 'task-1',
+            ...(card
+              ? {
+                  check_in: {
+                    type: 'check_in',
+                    question: '開始しますか？',
+                    act: {
+                      title: '行動',
+                      actions: [
+                        {
+                          id: 'translated-id',
+                          label: 'Begin',
+                          kind: 'immediate',
+                          capability: cap,
+                        },
+                      ],
+                    },
+                    shift: {
+                      title: '変更',
+                      actions: [
+                        { id: 'different-id', label: 'Adjust', kind: 'panel' },
+                      ],
+                    },
+                  },
+                }
+              : {}),
+          },
         },
       },
     },
-    ...overrides,
   };
 }
 
-describe('handleActionButtonResponse', () => {
-  const haptic = {
-    medium: jest.fn(),
-    success: jest.fn(),
-    warning: jest.fn(),
-  };
-
-  beforeEach(() => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-    jest.clearAllMocks();
-    mockUpdateTask.mockResolvedValue(undefined);
-    mockGetTask.mockResolvedValue({ id: 'task-1', title: 'テストタスク' });
-  });
-
-  afterEach(() => {
-    (console.warn as jest.Mock).mockRestore();
-  });
-
-  function makeClient(): any {
-    return {
-      updateTask: mockUpdateTask,
-      getTask: mockGetTask,
-    };
+function seed() {
+  for (const id of ['start-1', 'progress-1', 'other']) {
+    const taskId = id === 'other' ? 'task-2' : 'task-1';
+    tray.set(id, {
+      request: { identifier: id, content: { data: { taskId } } },
+    });
+    pending.set(id, {
+      identifier: id,
+      content: {
+        data: { taskId },
+        categoryIdentifier:
+          id === 'progress-1' ? 'end-time' : CATEGORY_TASK_START,
+      },
+    });
   }
+}
 
-  it('returns false for an unknown action', async () => {
-    const response = makeResponse('unknown');
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(result).toBe(false);
-    expect(mockUpdateTask).not.toHaveBeenCalled();
+function visibleFor(taskId: string) {
+  return [...tray.values()].filter(
+    (n) => n.request.content.data.taskId === taskId,
+  );
+}
+
+function setup() {
+  const task = { id: 'task-1', title: '設計', status: 'scheduled' };
+  const client = {
+    updateTask: async (id: string, update: any) => {
+      if (id !== task.id) throw new Error('wrong task');
+      Object.assign(task, update);
+    },
+    getTask: async (id: string) => {
+      if (id !== task.id) throw new Error('wrong task');
+      return { ...task };
+    },
+  };
+  const options = {
+    client,
+    inProgressNotifications: true,
+    color: '#123456',
+    haptic: { medium: () => {}, success: () => {}, warning: () => {} },
+  };
+  return { task, client, options };
+}
+
+beforeEach(() => {
+  tray.clear();
+  pending.clear();
+  sequence = 0;
+  jest.clearAllMocks();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  seed();
+});
+afterEach(() => jest.restoreAllMocks());
+
+it('starts a task through its capability and replaces only its start reminders with an ongoing card', async () => {
+  const { task, options } = setup();
+  // This fake is an authorization boundary, not a stand-in for the handler:
+  // changing the request to anything other than the exact capability is rejected.
+  const agentClient = {
+    executeAuthorizeAction: async (value: unknown) => {
+      expect(value).toEqual(capability);
+      task.status = 'in_progress';
+    },
+  };
+  expect(
+    await handleActionButtonResponse(response(ACTION_START, true), {
+      ...options,
+      agentClient,
+    }),
+  ).toBe(true);
+  expect(task.status).toBe('in_progress');
+  expect([...pending.keys()].sort()).toEqual(['other', 'progress-1']);
+  expect(visibleFor('task-1')).toHaveLength(1);
+  expect(visibleFor('task-1')[0].request).toMatchObject({
+    content: { title: '実行中: 設計', sticky: true, color: '#123456' },
+    trigger: { channelId: CHANNELS.taskInProgress },
   });
+  expect(visibleFor('task-2')).toHaveLength(1);
+});
 
-  it('handles START action and posts in-progress notification when enabled', async () => {
-    const response = makeResponse(ACTION_START);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(haptic.medium).toHaveBeenCalled();
-    expect(mockUpdateTask).toHaveBeenCalledWith('task-1', {
-      status: 'in_progress',
-    });
-    expect(dismissTaskNotifications).toHaveBeenCalledWith('task-1');
-    expect(cancelScheduledStartNotifications).toHaveBeenCalledWith('task-1');
-    expect(mockGetTask).toHaveBeenCalledWith('task-1');
-    expect(postInProgressNotification).toHaveBeenCalledWith(
-      {
-        id: 'task-1',
-        title: 'テストタスク',
+it('does not downgrade a rejected capability to a direct task update or show false success', async () => {
+  const { task, options } = setup();
+  const error = new Error('expired capability');
+  await handleActionButtonResponse(response(ACTION_START, true), {
+    ...options,
+    agentClient: {
+      executeAuthorizeAction: async () => {
+        throw error;
       },
-      undefined,
-    );
+    },
   });
+  expect(task.status).toBe('scheduled');
+  expect([...tray.keys()].sort()).toEqual(['other', 'progress-1', 'start-1']);
+  expect([...pending.keys()].sort()).toEqual([
+    'other',
+    'progress-1',
+    'start-1',
+  ]);
+  expect(captureException).toHaveBeenCalledWith(error);
+});
 
-  it('handles START action without posting in-progress notification when disabled', async () => {
-    const response = makeResponse(ACTION_START);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: false,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(mockUpdateTask).toHaveBeenCalledWith('task-1', {
-      status: 'in_progress',
-    });
-    expect(mockGetTask).not.toHaveBeenCalled();
-    expect(postInProgressNotification).not.toHaveBeenCalled();
-  });
-
-  it('handles START action with missing taskId by returning true without calling updateTask', async () => {
-    const response = makeResponse(ACTION_START, {
-      notification: {
-        request: {
-          identifier: 'notif-1',
-          content: { title: '', data: {} },
+it.each(['task', 'action'])(
+  'ignores a capability bound to the wrong %s without changing any task',
+  async (mismatch) => {
+    const { task, options } = setup();
+    const wrong = {
+      ...capability,
+      ...(mismatch === 'task' ? { task_id: 'task-2' } : { action: 'complete' }),
+    };
+    await handleActionButtonResponse(response(ACTION_START, true, wrong), {
+      ...options,
+      agentClient: {
+        executeAuthorizeAction: async () => {
+          task.status = 'in_progress';
         },
       },
     });
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(mockUpdateTask).not.toHaveBeenCalled();
-  });
+    expect(task.status).toBe('scheduled');
+    expect([...pending.keys()].sort()).toEqual([
+      'other',
+      'progress-1',
+      'start-1',
+    ]);
+    expect([...tray.keys()].sort()).toEqual(['other', 'progress-1', 'start-1']);
+  },
+);
 
-  it('logs an error with Sentry when START updateTask fails', async () => {
-    const error = new Error('network down');
-    mockUpdateTask.mockRejectedValue(error);
-    const response = makeResponse(ACTION_START);
-    await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(Sentry.captureException).toHaveBeenCalledWith(error);
-    expect(cancelScheduledStartNotifications).not.toHaveBeenCalled();
-  });
+it('leaves a capability notification untouched when no authorization service is available', async () => {
+  const { task, options } = setup();
+  await handleActionButtonResponse(response(ACTION_START, true), options);
+  expect(task.status).toBe('scheduled');
+  expect(visibleFor('task-1')).toHaveLength(2);
+  expect(pending.size).toBe(3);
+});
 
-  it('handles DONE action with success haptic', async () => {
-    const response = makeResponse(ACTION_DONE);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(haptic.success).toHaveBeenCalled();
-    expect(mockUpdateTask).toHaveBeenCalledWith('task-1', {
-      status: 'completed',
-    });
-    expect(postResultNotification).toHaveBeenCalledWith(
-      'task-1',
-      'テストタスク',
-      'completed',
-      undefined,
-    );
-    expect(dismissInProgressNotification).toHaveBeenCalledWith('task-1');
-    expect(dismissTaskNotifications).toHaveBeenCalledWith('task-1');
-    expect(cancelScheduledTaskNotifications).toHaveBeenCalledWith('task-1');
+it('starts plain reminders without creating an ongoing card when that setting is off', async () => {
+  const { task, options } = setup();
+  await handleActionButtonResponse(response(ACTION_START), {
+    ...options,
+    inProgressNotifications: false,
   });
+  expect(task.status).toBe('in_progress');
+  expect(visibleFor('task-1')).toHaveLength(0);
+  expect([...pending.keys()].sort()).toEqual(['other', 'progress-1']);
+  expect(visibleFor('task-2')).toHaveLength(1);
+});
 
-  it('handles CANCEL action with warning haptic', async () => {
-    const response = makeResponse(ACTION_CANCEL);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
+it.each([
+  [ACTION_DONE, 'completed'],
+  [ACTION_CANCEL, 'skipped'],
+])(
+  'finishes %s and removes only that task’s obsolete reminders',
+  async (action, status) => {
+    const { task, options } = setup();
+    await handleActionButtonResponse(response(action), options);
+    expect(task.status).toBe(status);
+    expect([...pending.keys()]).toEqual(['other']);
+    const result = visibleFor('task-1');
+    expect(result).toHaveLength(1);
+    expect(result[0].request.content).toMatchObject({
+      title:
+        status === 'completed'
+          ? 'タスクを完了しました'
+          : 'タスクをスキップしました',
+      body: `「設計」を${status === 'completed' ? '完了' : 'スキップ'}しました`,
     });
-    expect(result).toBe(true);
-    expect(haptic.warning).toHaveBeenCalled();
-    expect(mockUpdateTask).toHaveBeenCalledWith('task-1', {
-      status: 'skipped',
-    });
-    expect(postResultNotification).toHaveBeenCalledWith(
-      'task-1',
-      'テストタスク',
-      'skipped',
-      undefined,
-    );
-  });
+    expect(visibleFor('task-2')).toHaveLength(1);
+  },
+);
 
-  it('falls back to a default task title when the title is empty', async () => {
-    const response = makeResponse(ACTION_DONE, {
-      notification: {
-        request: {
-          identifier: 'notif-1',
-          content: { title: '', data: { taskId: 'task-1' } },
-        },
-      },
-    });
-    await handleActionButtonResponse(response, {
-      client: makeClient(),
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(postResultNotification).toHaveBeenCalledWith(
-      'task-1',
-      'タスク',
-      'completed',
-      undefined,
-    );
-  });
+it('keeps reminders and does not announce completion if the task update fails', async () => {
+  const { task, options } = setup();
+  options.client.updateTask = async () => {
+    throw new Error('offline');
+  };
+  await handleActionButtonResponse(response(ACTION_DONE), options);
+  expect(task.status).toBe('scheduled');
+  expect([...pending.keys()].sort()).toEqual([
+    'other',
+    'progress-1',
+    'start-1',
+  ]);
+  expect([...tray.keys()].sort()).toEqual(['other', 'progress-1', 'start-1']);
+});
 
-  it('routes legacy START through agentClient.executeQuickAction when available', async () => {
-    const executeQuickAction = jest.fn().mockResolvedValue(undefined);
-    const response = makeResponse(ACTION_START);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      agentClient: { executeQuickAction } as any,
-      inProgressNotifications: false,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(executeQuickAction).toHaveBeenCalledWith({
-      task_id: 'task-1',
-      action: 'start',
-      device_id: 'mobile',
-      input_path: 'notification_capability',
-    });
-    expect(mockUpdateTask).not.toHaveBeenCalled();
-  });
+it('opens rescheduling without changing task state or consuming its reminders', async () => {
+  const { task, options } = setup();
+  await handleActionButtonResponse(response(ACTION_RESCHEDULE, true), options);
+  expect(Linking.openURL).toHaveBeenCalledWith(
+    'takusu:///reschedule?taskId=task-1',
+  );
+  expect(task.status).toBe('scheduled');
+  expect(pending.size).toBe(3);
+});
 
-  it('routes DONE through agentClient.executeQuickAction when available', async () => {
-    const executeQuickAction = jest.fn().mockResolvedValue(undefined);
-    const response = makeResponse(ACTION_DONE);
-    const result = await handleActionButtonResponse(response, {
-      client: makeClient(),
-      agentClient: { executeQuickAction } as any,
-      inProgressNotifications: true,
-      haptic,
-    });
-    expect(result).toBe(true);
-    expect(executeQuickAction).toHaveBeenCalledWith({
-      task_id: 'task-1',
-      action: 'complete',
-      device_id: 'mobile',
-      input_path: 'notification_capability',
-    });
-    expect(mockUpdateTask).not.toHaveBeenCalled();
-  });
+it('leaves tasks and notifications untouched for unrelated taps', async () => {
+  const { task, options } = setup();
+  expect(await handleActionButtonResponse(response('unknown'), options)).toBe(
+    false,
+  );
+  expect(task.status).toBe('scheduled');
+  expect(pending.size).toBe(3);
+  expect(tray.size).toBe(3);
 });

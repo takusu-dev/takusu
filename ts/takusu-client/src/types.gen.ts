@@ -4255,6 +4255,95 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/schedule/revision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ScheduleRevisionResponse'];
+          };
+        };
+        /** @description Error */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              message: string;
+            };
+          };
+        };
+        /** @description Error */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              message: string;
+            };
+          };
+        };
+        /** @description Error */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              message: string;
+            };
+          };
+        };
+        /** @description Error */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              message: string;
+            };
+          };
+        };
+        /** @description Error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              message: string;
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/schedule/generate': {
     parameters: {
       query?: never;
@@ -7086,1020 +7175,6 @@ export interface paths {
     };
     trace?: never;
   };
-  '/events': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: {
-          device_id?: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EventLedgerRow'][];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Values written when an evaluator commits a newly discovered event. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['EventLedgerInsert'];
-        };
-      };
-      responses: {
-        /**
-         * @description Storage representation of an immutable planner event.
-         *
-         *     Presentation and action templates remain JSON strings at this boundary so
-         *     `takusu-contracts` does not depend on `takusu-agent`.
-         */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EventLedgerRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/revision': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ScheduleRevisionResponse'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/snapshot': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /**
-         * @description Raw inputs for one consistent planner-event evaluation.
-         *
-         *     The storage backend collects these in a single atomic read (or as close to
-         *     atomic as the backend supports) so the pure evaluator receives a coherent
-         *     snapshot. The caller still supplies `now`, gap classification, and coverage.
-         */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EvaluationInputs'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/evaluate': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['EvaluateEventsRequest'];
-        };
-      };
-      responses: {
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EventEvaluationResponse'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/commit': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['CommitEventsRequest'];
-        };
-      };
-      responses: {
-        /** @description No Content */
-        204: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/{event_id}/claim': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['ClaimEventRequest'];
-        };
-      };
-      responses: {
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ClaimEventResponse'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/{event_id}/delivery': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: {
-          device_id?: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeliveryModeResponse'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/{event_id}/acknowledge': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /**
-         * @description Storage representation of an immutable planner event.
-         *
-         *     Presentation and action templates remain JSON strings at this boundary so
-         *     `takusu-contracts` does not depend on `takusu-agent`.
-         */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EventLedgerRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/events/{event_id}/state': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Delivery state persisted by the resident event ledger (WI-9). */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['EventDeliveryState'];
-        };
-      };
-      responses: {
-        /**
-         * @description Storage representation of an immutable planner event.
-         *
-         *     Presentation and action templates remain JSON strings at this boundary so
-         *     `takusu-contracts` does not depend on `takusu-agent`.
-         */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EventLedgerRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/workers/health': {
     parameters: {
       query?: never;
@@ -8189,7 +7264,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/devices': {
+  '/coverage': {
     parameters: {
       query?: never;
       header?: never;
@@ -8205,199 +7280,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
+        /** @description Coverage data assembled for one planner evaluation (WI-10). */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['DeviceRow'][];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Request body for registering a new device. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['CreateDevice'];
-        };
-      };
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/devices/{id}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
+            'application/json': components['schemas']['CoverageEvaluation'];
           };
         };
         /** @description Error */
@@ -8459,694 +7348,6 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    delete: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description no content */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    options?: never;
-    head?: never;
-    patch: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Request body for updating a registered device. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['UpdateDevice'];
-        };
-      };
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    trace?: never;
-  };
-  '/devices/{id}/heartbeat': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Request body for refreshing a desktop evaluator heartbeat. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['RefreshEvaluatorHeartbeat'];
-        };
-      };
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/devices/{id}/lease': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Request body for reserving or renewing an Android evaluator lease. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['RefreshEvaluatorLease'];
-        };
-      };
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/devices/{id}/resident': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Result of resolving which device currently holds resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResidentAuthority'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/devices/{id}/speech': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Current speech capability for a device. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['SpeechCapability'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/devices/{id}/suppress': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      /** @description Request body for extending the contact suppression window on a device. */
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['SuppressDevice'];
-        };
-      };
-      responses: {
-        /** @description A registered device that may hold or contend for resident authority. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeviceRow'];
-          };
-        };
-        /** @description Error */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Error */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-        /** @description Expected request with `Content-Type: application/json` */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Failed to deserialize the JSON body into the target type */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'text/plain': string;
-          };
-        };
-        /** @description Error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': {
-              message: string;
-            };
-          };
-        };
-      };
-    };
     delete?: never;
     options?: never;
     head?: never;
@@ -9476,7 +7677,7 @@ export interface paths {
       /**
        * @description Atomically settle an elapsed-time interval and save the replanned schedule.
        *
-       *     Used by the resident agent settlement proposal (WI-18). The interval is
+       *     The interval is
        *     recorded as an unsettled interval with `settled_at` set, the schedule is
        *     replaced with the supplied preview, and a coverage confirmation is created
        *     for the new schedule revision so coverage returns to `today_covered`.
@@ -11192,12 +9393,6 @@ export interface components {
     AttachWorkSession: {
       task_id: string;
     };
-    ClaimEventRequest: {
-      device_id: string;
-    };
-    ClaimEventResponse: {
-      claimed: boolean;
-    };
     /**
      * @description Author of a task comment (`task_comments` table, WI-1).
      *
@@ -11223,11 +9418,6 @@ export interface components {
       /** Format: int64 */
       seq: number;
       task_id: string;
-    };
-    CommitEventsRequest: {
-      events: components['schemas']['EventLedgerInsert'][];
-      /** Format: int64 */
-      schedule_revision: number;
     };
     CompleteQuery: {
       /** Format: uint */
@@ -11279,7 +9469,7 @@ export interface components {
       unsettled_intervals: components['schemas']['UnsettledIntervalRow'][];
     };
     /**
-     * @description Coverage trust state consumed by the resident agent (WI-10).
+     * @description Coverage trust state for the current schedule.
      *
      *     Precedence is `bootstrap -> stale -> today-covered -> trusted`. A stale
      *     state triggers a settlement prompt; today-covered makes the current task
@@ -11309,14 +9499,6 @@ export interface components {
       source: string;
       start_at: components['schemas']['Timestamp'];
       timezone: string;
-    };
-    /** @description Request body for registering a new device. */
-    CreateDevice: {
-      id: string;
-      name: string;
-      platform: components['schemas']['DevicePlatform'];
-      /** Format: int64 */
-      priority?: number | null;
     };
     CreateHabit: {
       abandonability?: components['schemas']['Abandonability'] | null;
@@ -11577,11 +9759,6 @@ export interface components {
       /** Format: int64 */
       observed_revision: number;
     };
-    /** @description How a planner event should be delivered to a specific device. */
-    DeliveryMode: 'speak' | 'notify' | 'suppress' | 'defer_quiet_hours';
-    DeliveryModeResponse: {
-      mode: components['schemas']['DeliveryMode'];
-    };
     /**
      * @description Response for `GET /api/tasks/dependency-analysis` and the habit step
      *     variant (#355).
@@ -11593,28 +9770,6 @@ export interface components {
     DependencyNode: {
       id: string;
       title: string;
-    };
-    /**
-     * @description Platform kind for a registered device.
-     * @enum {string}
-     */
-    DevicePlatform: 'desktop' | 'android';
-    /** @description A registered device that may hold or contend for resident authority. */
-    DeviceRow: {
-      audio_service_running: boolean;
-      /** @description Timed contact suppression from a "ほっといて" action (WI-17). */
-      contact_suppress_until?: components['schemas']['Timestamp'] | null;
-      created_at: components['schemas']['Timestamp'];
-      evaluator_heartbeat_until?: components['schemas']['Timestamp'] | null;
-      evaluator_lease_until?: components['schemas']['Timestamp'] | null;
-      id: string;
-      name: string;
-      next_eval_at?: components['schemas']['Timestamp'] | null;
-      platform: components['schemas']['DevicePlatform'];
-      /** Format: int64 */
-      priority: number;
-      private_output_route: boolean;
-      updated_at: components['schemas']['Timestamp'];
     };
     /** @enum {string} */
     EstimatorBand: 'usual' | 'attention' | 'replan';
@@ -11628,110 +9783,6 @@ export interface components {
       revision: number;
       /** Format: double */
       survival_probability: number;
-    };
-    EvaluateEventsRequest: {
-      /** @default  */
-      device_id: string;
-    };
-    /** @description Estimator distribution snapshot for a single task. */
-    EvaluationEstimator: {
-      band?: components['schemas']['EstimatorBand'] | null;
-      /** Format: double */
-      mean_minutes: number;
-      next_crossing_time?: components['schemas']['Timestamp'] | null;
-      /** Format: int64 */
-      revision: number;
-      /** Format: double */
-      sigma_minutes: number;
-    };
-    /**
-     * @description Raw inputs for one consistent planner-event evaluation.
-     *
-     *     The storage backend collects these in a single atomic read (or as close to
-     *     atomic as the backend supports) so the pure evaluator receives a coherent
-     *     snapshot. The caller still supplies `now`, gap classification, and coverage.
-     */
-    EvaluationInputs: {
-      /**
-       * @description Coverage trust state for the current evaluation (WI-10).
-       * @default {
-       *       "confirmations": [],
-       *       "schedule_revision": 0,
-       *       "state": "bootstrap",
-       *       "unclassified_gaps": [],
-       *       "unsettled_intervals": []
-       *     }
-       */
-      coverage: components['schemas']['CoverageEvaluation'];
-      ledger: components['schemas']['EventLedgerRow'][];
-      progress: components['schemas']['EvaluationTaskProgress'][];
-      schedule: components['schemas']['ScheduleEntry'][];
-      /** Format: int64 */
-      schedule_revision: number;
-      tasks: components['schemas']['TaskRow'][];
-    };
-    /**
-     * @description Per-task progress for evaluation. Only in-progress tasks are included; the
-     *     estimator is pre-computed by the storage layer so callers do not have to
-     *     re-derive the fallback distribution.
-     */
-    EvaluationTaskProgress: {
-      estimator?: components['schemas']['EvaluationEstimator'] | null;
-      task_id: string;
-      /** Format: int64 */
-      total_active_minutes: number;
-    };
-    /**
-     * @description Delivery state persisted by the resident event ledger (WI-9).
-     * @enum {string}
-     */
-    EventDeliveryState:
-      | 'pending_delivery'
-      | 'delivered'
-      | 'deferred_quiet_hours'
-      | 'acknowledged'
-      | 'ignored'
-      | 'resolved';
-    EventEvaluationResponse: {
-      due_events: unknown[];
-      next_eval_at?: string | null;
-    };
-    /** @description Values written when an evaluator commits a newly discovered event. */
-    EventLedgerInsert: {
-      /** Format: int64 */
-      distribution_revision?: number | null;
-      id: string;
-      kind: string;
-      observation_kind: string;
-      presentation: string;
-      /** Format: int64 */
-      schedule_revision: number;
-      task_id?: string | null;
-      urgency: string;
-    };
-    /**
-     * @description Storage representation of an immutable planner event.
-     *
-     *     Presentation and action templates remain JSON strings at this boundary so
-     *     `takusu-contracts` does not depend on `takusu-agent`.
-     */
-    EventLedgerRow: {
-      created_at: components['schemas']['Timestamp'];
-      delivered_at?: components['schemas']['Timestamp'] | null;
-      delivery_state: components['schemas']['EventDeliveryState'];
-      /** Format: int64 */
-      distribution_revision?: number | null;
-      id: string;
-      kind: string;
-      observation_kind: string;
-      presentation: string;
-      /** Format: int64 */
-      schedule_revision: number;
-      task_id?: string | null;
-      urgency: string;
-    };
-    EventListQuery: {
-      device_id?: string | null;
     };
     /** @description Request body for `POST /api/schedule/generate`. */
     GenerateSchedule: {
@@ -12161,17 +10212,6 @@ export interface components {
       /** @description Witness path `from → … → to` (endpoints included, length >= 3). */
       via: components['schemas']['DependencyNode'][];
     };
-    /** @description Request body for refreshing a desktop evaluator heartbeat. */
-    RefreshEvaluatorHeartbeat: {
-      device_id: string;
-      until: components['schemas']['Timestamp'];
-    };
-    /** @description Request body for reserving or renewing an Android evaluator lease. */
-    RefreshEvaluatorLease: {
-      device_id: string;
-      lease_until: components['schemas']['Timestamp'];
-      next_eval_at?: components['schemas']['Timestamp'] | null;
-    };
     /** @description Request body for `POST /api/schedule/reschedule`. */
     Reschedule: {
       from?: string | null;
@@ -12182,21 +10222,6 @@ export interface components {
       sleep: components['schemas']['SleepInput'];
       task_ids?: string[] | null;
       until?: string | null;
-    };
-    /** @description Result of resolving which device currently holds resident authority. */
-    ResidentAuthority: {
-      /**
-       * @description The resident device, or `None` when no device currently holds a valid
-       *     evaluator heartbeat or lease.
-       */
-      device_id?: string | null;
-      /** @description `true` when the requesting `candidate_id` is the resident authority. */
-      is_resident: boolean;
-      /**
-       * @description The next scheduled evaluation time advertised by the resident device,
-       *     when known.
-       */
-      next_eval_at?: components['schemas']['Timestamp'] | null;
     };
     SaveScheduleRequest: {
       entries: components['schemas']['ScheduleEntry'][];
@@ -12272,11 +10297,6 @@ export interface components {
        */
       comfortable_minutes?: number | null;
       created_at: components['schemas']['Timestamp'];
-      /**
-       * @description デバイス優先度リスト。既定は desktop > android。
-       * @default ["desktop","android"]
-       */
-      device_priority: components['schemas']['JsonString'];
       id: string;
       /**
        * 459: 1 日の最大作業時間（分）。`None` または `0` の場合はデフォルトを使う。
@@ -12319,7 +10339,7 @@ export interface components {
     /**
      * @description Atomically settle an elapsed-time interval and save the replanned schedule.
      *
-     *     Used by the resident agent settlement proposal (WI-18). The interval is
+     *     The interval is
      *     recorded as an unsettled interval with `settled_at` set, the schedule is
      *     replaced with the supplied preview, and a coverage confirmation is created
      *     for the new schedule revision so coverage returns to `today_covered`.
@@ -12419,10 +10439,6 @@ export interface components {
      * @enum {string}
      */
     Solver: 'sa' | 'priority' | 'auto';
-    /** @description Current speech capability for a device. */
-    SpeechCapability: {
-      can_speak_proactively: boolean;
-    };
     SplitResult: {
       original: components['schemas']['TaskRow'];
       remainder: components['schemas']['TaskRow'];
@@ -12448,15 +10464,6 @@ export interface components {
     };
     /** @enum {string} */
     SubjectType: '' | 'task' | 'habit' | 'skill' | 'schedule';
-    /** @description Request body for extending the contact suppression window on a device. */
-    SuppressDevice: {
-      /**
-       * Format: int64
-       * @description Suppression duration in minutes. Defaults to 60 minutes.
-       * @default 60
-       */
-      minutes: number;
-    };
     /** @description Response for `POST /api/sync/trigger`. */
     SyncTriggerResponse: {
       status: string;
@@ -12605,16 +10612,6 @@ export interface components {
       source: string;
       start_at: components['schemas']['Timestamp'];
     };
-    /** @description Request body for updating a registered device. */
-    UpdateDevice: {
-      audio_service_running?: boolean | null;
-      /** @description Extend or clear the timed contact suppression window (WI-17). */
-      contact_suppress_until?: components['schemas']['Timestamp'] | null;
-      name?: string | null;
-      /** Format: int64 */
-      priority?: number | null;
-      private_output_route?: boolean | null;
-    };
     UpdateGoogleCalSettings: {
       calendar_id?: string | null;
       client_id?: string | null;
@@ -12665,8 +10662,6 @@ export interface components {
        * Format: int64
        */
       comfortable_minutes?: number | null;
-      /** @description デバイス優先度リスト。`None` の場合は更新しない。 */
-      device_priority?: string[] | null;
       /**
        * 459: 1 日の最大作業時間（分）。`None` または `0` の場合はデフォルトを使う。
        * Format: int64
@@ -13047,7 +11042,6 @@ export interface components {
       | 'screen_capability'
       | 'notification_capability'
       | 'explicit_voice_session'
-      | 'ambient_wake_word'
       | 'plain_text';
     /** @description Where the user is in the fixed-order intake interview. */
     IntakeStage: 'not_started' | 'deadlines' | 'recurring' | 'complete';
@@ -13099,9 +11093,6 @@ export interface components {
     /**
      * @description A task completion that deviated beyond 1σ, awaiting a single check-in
      *     question on the next turn. The user's answer is stored as a task comment.
-     *
-     *     This is the "next-turn prompt note" delivery mechanism for the overrun
-     *     check-in (WI-3); the resident-agent event channel is future work.
      */
     PendingCheckIn: {
       /** Format: int64 */

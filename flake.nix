@@ -141,30 +141,6 @@
                 chmod -R +w $out/lib
               '';
 
-          takusuDesktopRuntimeLibs = with pkgs; [
-            alsa-lib
-            fontconfig
-            freetype
-            glib
-            libpulseaudio
-            libxkbcommon
-            openblas
-            openssl
-            stdenv.cc.cc.lib
-            vulkan-headers
-            vulkan-loader
-            wayland
-            wayland-protocols
-            zlib
-            libxcb
-            libx11
-            libxcursor
-            libxrandr
-            libxi
-            libxinerama
-            libxscrnsaver
-          ];
-
           rootSrc = lib.cleanSource ./.;
           src = lib.cleanSourceWith {
             src = rootSrc;
@@ -177,9 +153,6 @@
                 pathStr = toString path;
                 srcPrefix = toString rootSrc + "/";
                 isInCrates = lib.hasPrefix (srcPrefix + "crates/") pathStr;
-                # rust-embed embeds web/dist at compile time, so the bundled
-                # frontend assets must be part of the crate source.
-                isInWebDist = lib.hasPrefix (srcPrefix + "web/dist/") pathStr;
                 excludedDirs = [
                   "mobile"
                   "scripts"
@@ -199,8 +172,7 @@
                       "ics"
                     ])
                   )
-                  || (lib.hasSuffix ".md" base && isInCrates && (parent == "skills" || parent == "src"))
-                  || isInWebDist;
+                  || (lib.hasSuffix ".md" base && isInCrates && (parent == "skills" || parent == "src"));
               in
               if type == "directory" then
                 !(lib.elem base excludedDirs)
@@ -231,21 +203,6 @@
                 alsa-lib
                 libpulseaudio
                 openblas
-                fontconfig
-                freetype
-                glib
-                libxkbcommon
-                vulkan-headers
-                vulkan-loader
-                wayland
-                wayland-protocols
-                libxcb
-                libx11
-                libxcursor
-                libxrandr
-                libxi
-                libxinerama
-                libxscrnsaver
               ]
               ++ [ sherpaOnnxLinuxX64Shared ];
             LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
@@ -333,148 +290,6 @@
             OPENBLAS_PATH = "${pkgs.openblas}/lib";
             BLAS_INCLUDE_DIRS = "${pkgs.openblas.dev}/include";
             SHERPA_ONNX_LIB_DIR = "${sherpaOnnxLinuxX64Shared}/lib";
-          };
-
-          takusu-desktop = craneLib.buildPackage {
-            inherit src cargoArtifacts;
-            strictDeps = true;
-            pname = "takusu-desktop";
-            cargoExtraArgs = "-p takusu-desktop";
-            # takusu-audio pulls in lindera-ipadic, which downloads a dictionary
-            # at build time. Provide it offline so the build succeeds in the sandbox.
-            preBuild = ''
-              export LINDERA_DICTIONARIES_PATH="$NIX_BUILD_TOP/lindera-dicts"
-              mkdir -p "$LINDERA_DICTIONARIES_PATH/4.0.1"
-              cp --no-preserve=mode "${linderaIpadicDict}/4.0.1/mecab-ipadic-2.7.0-20250920.tar.gz" "$LINDERA_DICTIONARIES_PATH/4.0.1/"
-            '';
-            doCheck = false;
-            nativeBuildInputs = with pkgs; [
-              pkg-config
-              cmake
-              libclang
-              makeWrapper
-            ];
-            buildInputs = takusuDesktopRuntimeLibs ++ [ sherpaOnnxLinuxX64Shared ];
-            LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-            OPENBLAS_PATH = "${pkgs.openblas}/lib";
-            BLAS_INCLUDE_DIRS = "${pkgs.openblas.dev}/include";
-            SHERPA_ONNX_LIB_DIR = "${sherpaOnnxLinuxX64Shared}/lib";
-            meta.mainProgram = "takusu-desktop";
-            postInstall = ''
-              wrapProgram $out/bin/takusu-desktop \
-                --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath (takusuDesktopRuntimeLibs ++ [ sherpaOnnxLinuxX64Shared ])}"
-              mkdir -p $out/lib/systemd/user
-              cp ${./crates/takusu-desktop/takusu-desktop.service} $out/lib/systemd/user/takusu-desktop.service
-              substituteInPlace $out/lib/systemd/user/takusu-desktop.service \
-                --replace-fail '@takusu_desktop@' "$out/bin/takusu-desktop"
-            '';
-          };
-
-          # Shared @takusu/client package built in Nix (pure tsup build, no
-          # file: deps). Output is package.json + dist/ so it can be dropped
-          # into node_modules/@takusu/client for the web frontend build.
-          tsClientSrc = lib.cleanSourceWith {
-            src = ./ts/takusu-client;
-            filter =
-              path: type:
-              let
-                base = baseNameOf path;
-              in
-              base != "node_modules" && base != "dist";
-          };
-
-          takusu-client-npm = pkgs.buildNpmPackage {
-            pname = "takusu-client";
-            inherit version;
-            src = tsClientSrc;
-            npmDeps = pkgs.fetchNpmDeps {
-              name = "takusu-client-npm-deps";
-              src = tsClientSrc;
-              hash = "sha256-DoRuYiYcaYIpS09LHLPA7pMcqtUNuolWO+oacQFkphE=";
-            };
-            buildPhase = ''
-              npm run build
-            '';
-            installPhase = ''
-              mkdir -p $out
-              cp package.json $out/
-              cp -r dist $out/
-            '';
-            dontFixup = true;
-          };
-
-          # Frontend bundle for takusu-web. Builds web/ with Vite inside the
-          # Nix sandbox (npm deps prefetched via fetchNpmDeps). The resulting
-          # dist/ is embedded into the takusu-web binary by rust-embed.
-          webFrontendSrc = lib.cleanSourceWith {
-            src = ./web;
-            filter =
-              path: type:
-              let
-                base = baseNameOf path;
-              in
-              base != "node_modules" && base != "dist";
-          };
-
-          takusu-web-frontend = pkgs.buildNpmPackage {
-            pname = "takusu-web-frontend";
-            inherit version;
-            src = webFrontendSrc;
-            npmDeps = pkgs.fetchNpmDeps {
-              name = "takusu-web-npm-deps";
-              src = webFrontendSrc;
-              hash = "sha256-CE4pr6fugzBu2YOgQNhqLoR8mPyhUcVYfTAyUfecAro=";
-            };
-            # web depends on @takusu/client via `file:../ts/takusu-client`,
-            # which does not exist inside the sandbox and which `npm ci` cannot
-            # resolve. Drop the Nix-built client straight into node_modules
-            # before Vite resolves the import. (Done in buildPhase rather than a
-            # preBuild hook because buildNpmPackage does not forward preBuild.)
-            buildPhase = ''
-              mkdir -p node_modules/@takusu
-              rm -rf node_modules/@takusu/client
-              cp -r ${takusu-client-npm} node_modules/@takusu/client
-              chmod -R +w node_modules/@takusu/client
-              npm run build
-            '';
-            installPhase = ''
-              cp -r dist $out
-            '';
-            dontFixup = true;
-          };
-
-          # Web UI server. Embeds the Vite-built frontend (takusu-web-frontend)
-          # via rust-embed. The committed web/dist placeholder is swapped for
-          # the real bundle in preBuild, so `nix build .#takusu-web` produces a
-          # binary with the actual UI on a clean checkout.
-          takusu-web = craneLib.buildPackage {
-            inherit src cargoArtifacts;
-            strictDeps = true;
-            pname = "takusu-web";
-            cargoExtraArgs = "-p takusu-web";
-            preBuild = ''
-              rm -rf web/dist
-              cp -r ${takusu-web-frontend} web/dist
-              chmod -R +w web/dist
-            '';
-            nativeBuildInputs = with pkgs; [
-              pkg-config
-              cmake
-              libclang
-            ];
-            buildInputs =
-              with pkgs;
-              [
-                alsa-lib
-                libpulseaudio
-                openblas
-              ]
-              ++ [ sherpaOnnxLinuxX64Shared ];
-            LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-            OPENBLAS_PATH = "${pkgs.openblas}/lib";
-            BLAS_INCLUDE_DIRS = "${pkgs.openblas.dev}/include";
-            SHERPA_ONNX_LIB_DIR = "${sherpaOnnxLinuxX64Shared}/lib";
-            meta.mainProgram = "takusu-web";
           };
 
           # Pre-fetched Lindera IPAdic dictionary source. lindera-ipadic's build
@@ -828,8 +643,6 @@
               inherit
                 takusu-cli
                 takusu-local
-                takusu-web
-                takusu-desktop
                 takusu-android-libs
                 takusu-android-libs-emulator
                 uniffi-bindgen
@@ -1078,25 +891,6 @@
                 stdenv.cc.cc.lib
                 zlib
                 sherpaOnnxLinuxX64Shared
-
-                # GPUI / winit / Vulkan runtime and link-time dependencies.
-                fontconfig
-                freetype
-                glib
-                libxkbcommon
-                vulkan-headers
-                vulkan-loader
-                vulkan-tools
-                wayland
-                wayland-protocols
-                wayland-scanner
-                libxcb
-                libx11
-                libxcursor
-                libxrandr
-                libxi
-                libxinerama
-                libxscrnsaver
               ];
               shellHook = commonRustShellHook + ''
                 # Copy Sherpa-ONNX shared libs into a writable directory so the
@@ -1112,30 +906,6 @@
                 }
                 _setup_sherpa_host
                 unset -f _setup_sherpa_host
-
-                # GPUI / Vulkan / X11 runtime libraries.
-                _gpui_libs="${
-                  pkgs.lib.makeLibraryPath (
-                    with pkgs;
-                    [
-                      fontconfig
-                      freetype
-                      glib
-                      libxkbcommon
-                      vulkan-loader
-                      wayland
-                      wayland-protocols
-                      libxcb
-                      libx11
-                      libxcursor
-                      libxrandr
-                      libxi
-                      libxinerama
-                      libxscrnsaver
-                    ]
-                  )
-                }"
-                export LD_LIBRARY_PATH="$_gpui_libs''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
                 # Remove stale read-only copies from previous builds so the
                 # build.rs copy step can overwrite them.
@@ -1239,25 +1009,6 @@
                 androidComposition.ndk-bundle
                 sherpaOnnxLinuxX64Shared
                 sherpaOnnxAndroid
-
-                # GPUI / winit / Vulkan runtime and link-time dependencies.
-                fontconfig
-                freetype
-                glib
-                libxkbcommon
-                vulkan-headers
-                vulkan-loader
-                vulkan-tools
-                wayland
-                wayland-protocols
-                wayland-scanner
-                libxcb
-                libx11
-                libxcursor
-                libxrandr
-                libxi
-                libxinerama
-                libxscrnsaver
               ];
 
               shellHook = commonRustShellHook + ''
@@ -1276,30 +1027,6 @@
                 }
                 _setup_sherpa_host
                 unset -f _setup_sherpa_host
-
-                # GPUI / Vulkan / X11 runtime libraries.
-                _gpui_libs="${
-                  pkgs.lib.makeLibraryPath (
-                    with pkgs;
-                    [
-                      fontconfig
-                      freetype
-                      glib
-                      libxkbcommon
-                      vulkan-loader
-                      wayland
-                      wayland-protocols
-                      libxcb
-                      libx11
-                      libxcursor
-                      libxrandr
-                      libxi
-                      libxinerama
-                      libxscrnsaver
-                    ]
-                  )
-                }"
-                export LD_LIBRARY_PATH="$_gpui_libs''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
                 # Remove stale read-only copies from previous builds.
                 rm -f target/debug/libonnxruntime.so target/debug/libsherpa-onnx-*.so \
@@ -1324,9 +1051,7 @@
         };
 
       flake = {
-        homeManagerModules.default = import ./nix/hm-module.nix { self = inputs.self; };
         overlays.default = final: prev: {
-          takusu-desktop = inputs.self.packages.${final.stdenv.hostPlatform.system}.takusu-desktop;
           takusu-cli = inputs.self.packages.${final.stdenv.hostPlatform.system}.takusu-cli or null;
           takusu-local = inputs.self.packages.${final.stdenv.hostPlatform.system}.takusu-local or null;
         };

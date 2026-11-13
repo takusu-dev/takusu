@@ -5,13 +5,12 @@ pub mod bundled_skills;
 pub mod capability;
 pub(crate) mod change_executor;
 pub(crate) mod compact;
-pub mod contact_policy;
 pub mod coverage;
-pub mod events;
 pub mod llm;
 #[cfg(feature = "openapi")]
 pub mod openapi;
 pub mod permissions;
+pub mod postpone;
 pub mod presentation;
 pub mod runner;
 pub mod surface;
@@ -53,12 +52,7 @@ pub use voice_session::{
 
 pub use crate::llm::CompactionSettings;
 pub use capability::InputPath;
-pub use contact_policy::{
-    CommittedContactSummary, ContactFilterResult, ContactPolicyState, DAILY_CHECK_IN_CAP,
-    DeliveryMode, IGNORED_DECAY_THRESHOLD, SUPPRESSION_MINUTES, SpeechPolicy, SuppressionReason,
-    delivery_mode_for, filter_events, is_proactive_check_in, is_scheduled_notification,
-    postpone_reason_check_in, should_ask_postpone_reason,
-};
+
 pub use intake::{IntakeStage, IntakeState, intake_stage_index, intake_stage_label};
 pub use tool::{
     ChangeOperation, ChangeReceipt, InferredField, InvalidArgsError, OpenAITool,
@@ -3558,8 +3552,8 @@ mod tests {
         assert!(prompt.contains("最大1つ"));
     }
 
-    #[test]
-    fn snapshot_and_restore_preserves_pending_check_ins() {
+    #[tokio::test]
+    async fn resuming_a_session_presents_its_unanswered_followups() {
         use crate::tools::comments::completion_overrun_check_in;
         let cb = MockStreamingLlm {
             calls: Mutex::new(Vec::new()),
@@ -3567,14 +3561,29 @@ mod tests {
         };
         let registry = ToolRegistry::new();
         let agent = make_agent(AgentConfig::default(), registry, cb);
-        let check =
-            completion_overrun_check_in("task-uuid", 7, "レポート", 60, Some(90), 10).unwrap();
+        let check = completion_overrun_check_in(
+            "task-uuid",
+            7,
+            "契約更新メモ_再開テスト",
+            60,
+            Some(90),
+            10,
+        )
+        .unwrap();
         agent
             .set_pending_check_ins(vec![check])
             .expect("set check-in");
 
+        agent
+            .enqueue_pending_postpone_reason(crate::tools::comments::PendingPostponeReason {
+                task_id: "postponed-task".into(),
+                display_id: 8,
+                title: "出張先への連絡_再開テスト".into(),
+                snooze_minutes: 60,
+                delivered: false,
+            })
+            .expect("queue postponed task followup");
         let snapshot = agent.snapshot().expect("snapshot");
-        assert_eq!(snapshot.pending_check_ins.len(), 1);
         let json = serde_json::to_string(&snapshot).expect("serialize snapshot");
 
         let cb2 = MockStreamingLlm {
@@ -3587,8 +3596,14 @@ mod tests {
         agent2
             .restore_from_snapshot(&restored)
             .expect("restore snapshot");
-        let pending = agent2.snapshot().expect("snapshot again").pending_check_ins;
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].task_id, "task-uuid");
+        // The persistence contract is that the next conversation still asks
+        // about the user's unfinished followups, not just that serde round-trips.
+        let prompt = agent2
+            .build_system_prompt()
+            .await
+            .expect("next turn prompt");
+        assert!(prompt.contains("契約更新メモ_再開テスト"));
+        assert!(prompt.contains("出張先への連絡_再開テスト"));
+        assert!(prompt.contains("add_comment"));
     }
 }

@@ -5,10 +5,6 @@ import type {
   AgentTurnResult,
   ApprovalRequest,
   ApprovalResult,
-  DeliveryMode,
-  DeliveryModeResponse,
-  EventEvaluationResult,
-  EventLedgerRow,
   CapabilityRequest,
   IntakeState,
   PlannerStateEvent,
@@ -622,7 +618,9 @@ export class AgentClient {
       xhr.setRequestHeader('Accept', 'text/event-stream');
 
       xhr.onprogress = () => {
-        if (unsubscribed || xhr.status >= 400) {
+        // Native callbacks already queued by a retired socket can arrive after
+        // reconnect. They must neither publish old state nor restart this socket.
+        if (unsubscribed || currentXhr !== xhr || xhr.status >= 400) {
           return;
         }
         maybeResetBackoff();
@@ -633,7 +631,7 @@ export class AgentClient {
       };
 
       xhr.onload = () => {
-        if (unsubscribed) {
+        if (unsubscribed || currentXhr !== xhr) {
           return;
         }
         if (isAuthError(xhr.status)) {
@@ -657,7 +655,7 @@ export class AgentClient {
       };
 
       xhr.onerror = () => {
-        if (unsubscribed || permanentlyFailed) {
+        if (unsubscribed || permanentlyFailed || currentXhr !== xhr) {
           return;
         }
         if (isAuthError(xhr.status)) {
@@ -883,63 +881,6 @@ export class AgentClient {
         // Ignore cleanup errors; the action has already completed.
       });
     }
-  }
-
-  async evaluatePlannerEvents(
-    deviceId = 'mobile',
-  ): Promise<EventEvaluationResult> {
-    return this.request<EventEvaluationResult>('POST', '/api/events/evaluate', {
-      device_id: deviceId,
-    });
-  }
-
-  async listPlannerEvents(deviceId = 'mobile'): Promise<EventLedgerRow[]> {
-    return this.request<EventLedgerRow[]>(
-      'GET',
-      `/api/events?device_id=${encodeURIComponent(deviceId)}`,
-    );
-  }
-
-  async claimPlannerEvent(
-    eventId: string,
-    deviceId = 'mobile',
-  ): Promise<boolean> {
-    const result = await this.request<{ claimed: boolean }>(
-      'POST',
-      `/api/events/${encodeURIComponent(eventId)}/claim`,
-      { device_id: deviceId },
-    );
-    return result.claimed;
-  }
-
-  async eventDeliveryMode(
-    eventId: string,
-    deviceId = 'mobile',
-  ): Promise<DeliveryMode> {
-    const response = await this.request<DeliveryModeResponse>(
-      'GET',
-      `/api/events/${encodeURIComponent(eventId)}/delivery?device_id=${encodeURIComponent(deviceId)}`,
-    );
-    return response.mode;
-  }
-
-  async suppressDevice(deviceId: string, minutes = 60): Promise<void> {
-    await this.request<unknown>(
-      'POST',
-      `/api/devices/${encodeURIComponent(deviceId)}/suppress`,
-      { minutes },
-    );
-  }
-
-  async updatePlannerEventState(
-    eventId: string,
-    state: EventLedgerRow['delivery_state'],
-  ): Promise<EventLedgerRow> {
-    return this.request<EventLedgerRow>(
-      'PUT',
-      `/api/events/${encodeURIComponent(eventId)}/state`,
-      state,
-    );
   }
 
   /// Fetch the next start-time notifications with embedded action capabilities (WI-4).

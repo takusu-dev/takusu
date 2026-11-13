@@ -1,8 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -26,7 +28,7 @@ interface SurfaceContextValue {
   snapshot: SurfaceSnapshot | null;
   /** Agent client bound to the local server, or null when not ready. */
   agentClient: AgentClient | null;
-  /** Send a surface command; returns the server response. */
+  /** Null means unavailable, failed, or superseded by another connection. */
   sendCommand(
     command: SurfaceCommand,
     operationId?: number,
@@ -36,9 +38,8 @@ interface SurfaceContextValue {
     callback: SurfaceAudioCallback,
     operationId?: number,
   ): Promise<SurfaceSnapshot | null>;
-  /** True while a surface subscription is active. */
+  /** True after a snapshot arrives on the active subscription. */
   connected: boolean;
-  /** Fatal or persistent subscription error, if any. */
   error: string | null;
 }
 
@@ -55,16 +56,15 @@ export function useSurface(): SurfaceContextValue {
   return useContext(SurfaceContext);
 }
 
-interface SurfaceProviderProps {
-  children: ReactNode;
+interface SurfaceConnection {
+  client: AgentClient;
+  active: boolean;
+  revision: number;
+  epoch: number;
 }
 
-/**
- * Provides the device-scoped surface state shared by all resident-agent
- * surfaces on this device. Subscribes to `/api/agent/v1/surface/events` and
- * exposes helpers to send commands and report audio callbacks.
- */
-export function SurfaceProvider({ children }: SurfaceProviderProps) {
+/** Share the explicit conversation's device-scoped surface and audio lifecycle. */
+export function SurfaceProvider({ children }: { children: ReactNode }) {
   const { workersToken } = useServer();
   const agentClient = useMemo<AgentClient | null>(() => {
     if (!workersToken) return null;
@@ -74,78 +74,128 @@ export function SurfaceProvider({ children }: SurfaceProviderProps) {
   const [snapshot, setSnapshot] = useState<SurfaceSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const connectionRef = useRef<SurfaceConnection | null>(null);
+
+  const isCurrent = useCallback(
+    (connection: SurfaceConnection, epoch?: number) =>
+      connection.active &&
+      connectionRef.current === connection &&
+      (epoch === undefined || connection.epoch === epoch),
+    [],
+  );
+
+  const applySnapshot = useCallback(
+    (
+      connection: SurfaceConnection,
+      next: SurfaceSnapshot,
+      authoritative = false,
+    ) => {
+      if (!isCurrent(connection)) return;
+      if (next.revision < connection.revision) {
+        if (!authoritative) return;
+        // A reconnect snapshot can come from a restarted server. Revisions may
+        // restart at zero, but responses sent to its predecessor must not win.
+        connection.epoch += 1;
+      }
+      connection.revision = next.revision;
+      setSnapshot(next);
+      setError(null);
+    },
+    [isCurrent],
+  );
 
   useEffect(() => {
-    if (!agentClient) {
-      setSnapshot(null);
-      setConnected(false);
-      setError(null);
-      return;
-    }
-
+    setSnapshot(null);
+    setConnected(false);
     setError(null);
-    let active = true;
+    if (!agentClient) return;
+
+    const connection: SurfaceConnection = {
+      client: agentClient,
+      active: true,
+      revision: -1,
+      epoch: 0,
+    };
+    connectionRef.current = connection;
     const unsubscribe = agentClient.subscribeSurface((event: SurfaceEvent) => {
-      if (!active) return;
-      setSnapshot(surfaceEventToSnapshot(event));
+      if (!isCurrent(connection)) return;
+      applySnapshot(
+        connection,
+        surfaceEventToSnapshot(event),
+        event.type === 'snapshot',
+      );
       setConnected(true);
     });
 
     return () => {
-      active = false;
+      connection.active = false;
+      if (connectionRef.current === connection) connectionRef.current = null;
       unsubscribe();
-      setConnected(false);
     };
-  }, [agentClient]);
+  }, [agentClient, applySnapshot, isCurrent]);
 
-  const sendCommand = useMemo(
-    () =>
-      async (
-        command: SurfaceCommand,
-        operationId?: number,
-      ): Promise<SurfaceCommandResponse | null> => {
-        if (!agentClient) return null;
-        try {
-          const response = await agentClient.sendSurfaceCommand(
-            command,
-            operationId,
-          );
-          if (response?.snapshot) {
-            setSnapshot(response.snapshot);
-          }
-          return response;
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          setError(message);
-          return null;
-        }
-      },
-    [agentClient],
+  const sendCommand = useCallback(
+    async (
+      command: SurfaceCommand,
+      operationId?: number,
+    ): Promise<SurfaceCommandResponse | null> => {
+      const connection = connectionRef.current;
+      if (
+        !agentClient ||
+        !connection ||
+        connection.client !== agentClient ||
+        !isCurrent(connection)
+      )
+        return null;
+      const epoch = connection.epoch;
+      try {
+        const response = await agentClient.sendSurfaceCommand(
+          command,
+          operationId,
+        );
+        if (!isCurrent(connection, epoch)) return null;
+        // SSE and HTTP race independently: only a newer/equal response can alter
+        // the visible state, even if the older command was itself accepted.
+        applySnapshot(connection, response.snapshot);
+        return response;
+      } catch (e) {
+        if (isCurrent(connection, epoch))
+          setError(e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    },
+    [agentClient, applySnapshot, isCurrent],
   );
 
-  const reportAudio = useMemo(
-    () =>
-      async (
-        callback: SurfaceAudioCallback,
-        operationId?: number,
-      ): Promise<SurfaceSnapshot | null> => {
-        if (!agentClient) return null;
-        try {
-          const next = await agentClient.reportSurfaceAudio(
-            callback,
-            operationId,
-          );
-          if (next) {
-            setSnapshot(next);
-          }
-          return next;
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          setError(message);
-          return null;
-        }
-      },
-    [agentClient],
+  const reportAudio = useCallback(
+    async (
+      callback: SurfaceAudioCallback,
+      operationId?: number,
+    ): Promise<SurfaceSnapshot | null> => {
+      const connection = connectionRef.current;
+      if (
+        !agentClient ||
+        !connection ||
+        connection.client !== agentClient ||
+        !isCurrent(connection)
+      )
+        return null;
+      const epoch = connection.epoch;
+      try {
+        const next = await agentClient.reportSurfaceAudio(
+          callback,
+          operationId,
+        );
+        if (!isCurrent(connection, epoch)) return null;
+        applySnapshot(connection, next);
+        return next;
+      } catch (e) {
+        if (isCurrent(connection, epoch))
+          setError(e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    },
+    [agentClient, applySnapshot, isCurrent],
   );
 
   const value = useMemo<SurfaceContextValue>(

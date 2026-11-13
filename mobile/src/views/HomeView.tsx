@@ -37,7 +37,7 @@ import type {
   TaskStatus,
   ScheduleEntry,
   WorkSessionRow,
-  EvaluationInputs,
+  CoverageEvaluation,
 } from '@/src/api/types';
 import {
   parseDepends,
@@ -396,9 +396,9 @@ export function HomeView() {
   const [compactPanelMode, setCompactPanelMode] = useState<
     'complete' | 'delay' | 'progress'
   >('complete');
-  const [evaluationSnapshot, setEvaluationSnapshot] =
-    useState<EvaluationInputs | null>(null);
-  const homeCoverageState = evaluationSnapshot?.coverage?.state ?? 'bootstrap';
+  const [coverageEvaluation, setCoverageEvaluation] =
+    useState<CoverageEvaluation | null>(null);
+  const homeCoverageState = coverageEvaluation?.state ?? 'bootstrap';
   const isBootstrap = homeCoverageState === 'bootstrap';
   const startDoneButtonY = useSharedValue(0);
   const startDoneButtonPressed = useSharedValue(0);
@@ -505,7 +505,7 @@ export function HomeView() {
     if (!client) return;
     setRefreshing(true);
     try {
-      const [taskList, sessionList, sched, habitList, settings, snapshot] =
+      const [taskList, sessionList, sched, habitList, settings, coverage] =
         await Promise.all([
           client.listTasks({ q: searchQueryRef.current }),
           client.listWorkSessions().catch((e) => {
@@ -521,8 +521,8 @@ export function HomeView() {
             return [] as HabitRow[];
           }),
           client.getSettings().catch(() => null),
-          client.getEvaluationSnapshot().catch((e) => {
-            logError('評価スナップショット取得', e);
+          client.getCoverageEvaluation().catch((e) => {
+            logError('カバレッジ取得', e);
             return null;
           }),
         ]);
@@ -536,7 +536,7 @@ export function HomeView() {
       setHorizonTaskIds(parseHorizonTaskIds(sched?.horizon_task_ids));
       setHabits(habitList);
       setServerTz(settings?.tz);
-      setEvaluationSnapshot(snapshot);
+      setCoverageEvaluation(coverage);
       // Push a fresh snapshot to the home screen widget so it shows
       // current data immediately (without waiting for WorkManager).
       // The native side separates the in-progress task as `doing` and keeps
@@ -564,8 +564,7 @@ export function HomeView() {
           authority: 'candidate' | 'today_covered';
         } | null = null;
 
-        const coverageState: CoverageState =
-          snapshot?.coverage?.state ?? 'bootstrap';
+        const coverageState: CoverageState = coverage?.state ?? 'bootstrap';
         const taskAuthority: 'candidate' | 'today_covered' =
           coverageState === 'today_covered' || coverageState === 'trusted'
             ? ('today_covered' as const)
@@ -602,7 +601,7 @@ export function HomeView() {
           return ta - tb;
         });
 
-        const firstUnsettled = snapshot?.coverage?.unsettled_intervals?.[0];
+        const firstUnsettled = coverage?.unsettled_intervals?.[0];
         const settlement =
           coverageState === 'stale'
             ? firstUnsettled
@@ -700,20 +699,8 @@ export function HomeView() {
       serverTz,
       agentClient,
       iconColor,
-      workersUrl && workersToken
-        ? { workersUrl, rootToken: workersToken, deviceId: 'mobile' }
-        : undefined,
     ).catch((e) => logError('通知の再スケジュール', e));
-  }, [
-    tasks,
-    schedule,
-    notifications,
-    serverTz,
-    agentClient,
-    iconColor,
-    workersUrl,
-    workersToken,
-  ]);
+  }, [tasks, schedule, notifications, serverTz, agentClient, iconColor]);
 
   const scheduleMap = useMemo(() => {
     const m = new Map<string, ScheduleEntry>();
@@ -999,14 +986,13 @@ export function HomeView() {
         : `#${currentTask.display_id}`;
 
     const coverageState: CoverageState =
-      evaluationSnapshot?.coverage?.state ?? 'bootstrap';
+      coverageEvaluation?.state ?? 'bootstrap';
     const authority: 'candidate' | 'today_covered' =
       coverageState === 'today_covered' || coverageState === 'trusted'
         ? 'today_covered'
         : 'candidate';
 
-    const firstUnsettled =
-      evaluationSnapshot?.coverage?.unsettled_intervals?.[0];
+    const firstUnsettled = coverageEvaluation?.unsettled_intervals?.[0];
     const settlement =
       coverageState === 'stale' && firstUnsettled
         ? {
@@ -1044,7 +1030,7 @@ export function HomeView() {
       authority,
       settlement,
     };
-  }, [currentTask, currentTaskSchedule, habitDisplayIdMap, evaluationSnapshot]);
+  }, [currentTask, currentTaskSchedule, habitDisplayIdMap, coverageEvaluation]);
 
   // Whether there are any past tasks to show the toggle (#920)
   // #254: completed/skipped は end_at に関わらず過去扱い。

@@ -1,173 +1,162 @@
+// Deliver through the registered native task and the real foreground handler,
+// rather than asserting that backgroundTask calls a mocked internal function.
 jest.resetModules();
+const tasks = new Map<string, (payload: any) => Promise<void>>();
+let registeredTask = '';
+let taskStatus = 'in_progress';
+const tray = new Map<string, any>();
+let settingsError: Error | undefined;
+let readyError: Error | undefined;
+let releaseReady: (() => void) | undefined;
+let readiness: Promise<void>;
+let credentials = { workersUrl: 'https://example.com', workersToken: 'token' };
 
 jest.doMock('expo-task-manager', () => ({
-  defineTask: jest.fn(),
+  defineTask: (name: string, executor: (payload: any) => Promise<void>) =>
+    tasks.set(name, executor),
 }));
-
 jest.doMock('expo-notifications', () => ({
-  registerTaskAsync: jest.fn().mockResolvedValue(null),
+  registerTaskAsync: async (name: string) => {
+    registeredTask = name;
+  },
+  getPresentedNotificationsAsync: async () => [...tray.values()],
+  dismissNotificationAsync: async (id: string) => tray.delete(id),
+  getAllScheduledNotificationsAsync: async () => [],
+  cancelScheduledNotificationAsync: async () => {},
+  scheduleNotificationAsync: async (request: any) => {
+    tray.set('result', { request: { identifier: 'result', ...request } });
+    return 'result';
+  },
 }));
-
+jest.doMock('@react-native-async-storage/async-storage', () => ({
+  getItem: async () => null,
+}));
 jest.doMock('@sentry/react-native', () => ({
-  withScope: jest.fn((cb: (scope: any) => void) =>
-    cb({ setTag: jest.fn(), setExtra: jest.fn() }),
-  ),
+  withScope: (cb: (scope: any) => void) =>
+    cb({ setTag: () => {}, setExtra: () => {} }),
   captureException: jest.fn(),
 }));
-
 jest.doMock('@/src/api/settingsStore', () => ({
-  loadSettings: jest.fn(),
-}));
-
-jest.doMock('@/src/api/server', () => ({
-  ensureLocalServer: jest.fn(),
-  waitForLocalServerReady: jest.fn().mockResolvedValue(undefined),
-}));
-
-jest.doMock('@/src/notifications/actionHandler', () => ({
-  handleActionButtonResponse: jest.fn(),
-  NOOP_HAPTIC: { medium: jest.fn(), success: jest.fn(), warning: jest.fn() },
-}));
-
-const TaskManager = require('expo-task-manager');
-const Notifications = require('expo-notifications');
-const Sentry = require('@sentry/react-native');
-const { loadSettings } = require('@/src/api/settingsStore');
-const {
-  ensureLocalServer,
-  waitForLocalServerReady,
-} = require('@/src/api/server');
-const {
-  handleActionButtonResponse,
-  NOOP_HAPTIC,
-} = require('@/src/notifications/actionHandler');
-const backgroundTask = require('@/src/notifications/backgroundTask');
-
-const mockedDefineTask = TaskManager.defineTask as jest.Mock;
-const mockedRegisterTaskAsync = Notifications.registerTaskAsync as jest.Mock;
-
-// Capture the module-scope calls before any test clears mocks.
-const defineTaskCall = mockedDefineTask.mock.calls[0];
-const taskExecutor = defineTaskCall?.[1];
-const registerTaskCall = mockedRegisterTaskAsync.mock.calls[0];
-
-describe('isActionResponse', () => {
-  it('returns true for a notification response payload', () => {
-    expect(
-      backgroundTask.isActionResponse({
-        actionIdentifier: 'action_done',
-        notification: { request: { identifier: 'n1', content: { data: {} } } },
-      }),
-    ).toBe(true);
-  });
-
-  it('returns false for a remote data payload', () => {
-    expect(
-      backgroundTask.isActionResponse({
-        data: { dataString: '{}' },
-        notification: null,
-      }),
-    ).toBe(false);
-  });
-
-  it('returns false for null', () => {
-    expect(backgroundTask.isActionResponse(null)).toBe(false);
-  });
-});
-
-it('registers the background task at module scope', () => {
-  expect(registerTaskCall[0]).toBe(backgroundTask.BACKGROUND_NOTIFICATION_TASK);
-});
-
-it('defines a task with the expected name', () => {
-  expect(defineTaskCall[0]).toBe(backgroundTask.BACKGROUND_NOTIFICATION_TASK);
-  expect(typeof defineTaskCall[1]).toBe('function');
-});
-
-describe('background notification task executor', () => {
-  const mockClient = { updateTask: jest.fn() };
-
-  beforeEach(() => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    (console.warn as jest.Mock).mockRestore();
-  });
-
-  function makeResponse(actionId: string) {
+  loadSettings: async () => {
+    if (settingsError) throw settingsError;
     return {
-      actionIdentifier: actionId,
-      notification: {
-        request: {
-          identifier: 'notif-1',
-          content: { title: '実行中: テスト', data: { taskId: 'task-1' } },
-        },
-      },
+      ...credentials,
+      notifications: { inProgress: true },
+      theme: 'dark',
     };
-  }
+  },
+}));
+jest.doMock('@/src/api/server', () => ({
+  ensureLocalServer: () => ({
+    baseUrl: 'http://127.0.0.1:3838',
+    updateTask: async (taskId: string, update: any) => {
+      if (taskId !== 'task-1') throw new Error('wrong task');
+      taskStatus = update.status;
+    },
+  }),
+  waitForLocalServerReady: async () => {
+    if (readyError) throw readyError;
+    await readiness;
+  },
+}));
+const backgroundTask = require('@/src/notifications/backgroundTask');
+const { captureException } = require('@sentry/react-native');
+const { ACTION_CANCEL } = require('@/src/notifications/categories');
+const { DARK_COLORS } = require('@/src/theme');
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    loadSettings.mockResolvedValue({
-      workersUrl: 'https://example.com',
-      workersToken: 'token',
-      notifications: { inProgress: true },
-    });
-    ensureLocalServer.mockReturnValue(mockClient);
-    handleActionButtonResponse.mockResolvedValue(undefined);
-  });
-
-  it('processes a known action response', async () => {
-    const response = makeResponse('action_done');
-    await taskExecutor({ data: response });
-    expect(ensureLocalServer).toHaveBeenCalledWith({
-      workersUrl: 'https://example.com',
-      rootToken: 'token',
-    });
-    expect(waitForLocalServerReady).toHaveBeenCalledWith(mockClient);
-    expect(handleActionButtonResponse).toHaveBeenCalledWith(
-      response,
-      expect.objectContaining({
-        client: mockClient,
-        inProgressNotifications: true,
-        haptic: NOOP_HAPTIC,
-      }),
+function deliver(data: unknown) {
+  if (registeredTask !== backgroundTask.BACKGROUND_NOTIFICATION_TASK) {
+    throw new Error(
+      'notification task is not registered with the native runtime',
     );
-  });
+  }
+  const executor = tasks.get(registeredTask);
+  if (!executor) throw new Error('native registration has no executable task');
+  return executor({ data });
+}
+function response(actionIdentifier = ACTION_CANCEL) {
+  return {
+    actionIdentifier,
+    notification: {
+      request: {
+        identifier: 'ongoing',
+        content: { title: '実行中: 設計', data: { taskId: 'task-1' } },
+      },
+    },
+  };
+}
 
-  it('ignores an unknown action response', async () => {
-    await taskExecutor({ data: makeResponse('unknown') });
-    expect(ensureLocalServer).not.toHaveBeenCalled();
-    expect(handleActionButtonResponse).not.toHaveBeenCalled();
-  });
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.useFakeTimers();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  taskStatus = 'in_progress';
+  settingsError = undefined;
+  readyError = undefined;
+  releaseReady = undefined;
+  readiness = Promise.resolve();
+  credentials = { workersUrl: 'https://example.com', workersToken: 'token' };
+  tray.clear();
+  tray.set('ongoing', response().notification);
+});
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
-  it('ignores a non-action payload', async () => {
-    await taskExecutor({
-      data: { data: { dataString: '{}' }, notification: null },
-    });
-    expect(ensureLocalServer).not.toHaveBeenCalled();
-    expect(handleActionButtonResponse).not.toHaveBeenCalled();
+it('waits for server readiness before applying the task action and leaves a visible themed result', async () => {
+  readiness = new Promise<void>((resolve) => {
+    releaseReady = resolve;
   });
-
-  it('does nothing when workersUrl or workersToken is missing', async () => {
-    loadSettings.mockResolvedValue({
-      workersUrl: '',
-      workersToken: '',
-      notifications: { inProgress: true },
-    });
-    await taskExecutor({ data: makeResponse('action_done') });
-    expect(ensureLocalServer).not.toHaveBeenCalled();
-    expect(handleActionButtonResponse).not.toHaveBeenCalled();
-  });
-
-  it('captures an error when ensureLocalServer fails', async () => {
-    const error = new Error('server failed');
-    ensureLocalServer.mockImplementation(() => {
-      throw error;
-    });
-    await taskExecutor({ data: makeResponse('action_done') });
-    expect(handleActionButtonResponse).not.toHaveBeenCalled();
-    expect(Sentry.captureException).toHaveBeenCalledWith(error);
+  const delivery = deliver(response());
+  await jest.advanceTimersByTimeAsync(0);
+  expect(taskStatus).toBe('in_progress');
+  expect([...tray.keys()]).toEqual(['ongoing']);
+  releaseReady!();
+  await delivery;
+  expect(taskStatus).toBe('skipped');
+  expect([...tray.keys()]).toEqual(['result']);
+  expect(tray.get('result').request.content).toMatchObject({
+    title: 'タスクをスキップしました',
+    body: '「設計」をスキップしました',
+    color: DARK_COLORS.brandLight,
   });
 });
+
+it('survives unavailable startup without changing the task or announcing success', async () => {
+  readyError = new Error('server unavailable');
+  const delivery = deliver(response());
+  await jest.runAllTimersAsync();
+  await delivery;
+  expect(taskStatus).toBe('in_progress');
+  expect([...tray.keys()]).toEqual(['ongoing']);
+  expect(captureException).toHaveBeenCalledWith(readyError);
+});
+
+it('contains settings loading failures so the native background delivery does not reject', async () => {
+  settingsError = new Error('storage unavailable');
+  await expect(deliver(response())).resolves.toBeUndefined();
+  expect(taskStatus).toBe('in_progress');
+  expect([...tray.keys()]).toEqual(['ongoing']);
+  expect(captureException).toHaveBeenCalledWith(settingsError);
+});
+
+it.each([
+  null,
+  { data: { dataString: '{}' }, notification: null },
+  response('unknown'),
+])('does not act on a non-action delivery %#', async (data) => {
+  await deliver(data);
+  expect(taskStatus).toBe('in_progress');
+  expect([...tray.keys()]).toEqual(['ongoing']);
+});
+
+it.each(['workersUrl', 'workersToken'])(
+  'does not mutate a task without %s',
+  async (key) => {
+    credentials = { ...credentials, [key]: '' };
+    await deliver(response());
+    expect(taskStatus).toBe('in_progress');
+    expect([...tray.keys()]).toEqual(['ongoing']);
+  },
+);

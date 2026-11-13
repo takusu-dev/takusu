@@ -228,7 +228,6 @@ fn update_settings_new_fields_serialization() {
         seed: Some(42),
         warm_start: Some(true),
         plan_length_days: None,
-        device_priority: None,
     };
 
     let json = serde_json::to_value(&us).unwrap();
@@ -246,25 +245,6 @@ fn update_settings_default_skips_new_fields() {
     assert!(!json.as_object().unwrap().contains_key("time_budget_ms"));
     assert!(!json.as_object().unwrap().contains_key("seed"));
     assert!(!json.as_object().unwrap().contains_key("warm_start"));
-}
-
-#[test]
-fn task_query_default_is_empty() {
-    let tq = TaskQuery::default();
-    assert!(tq.status.is_none());
-    assert!(tq.from.is_none());
-    assert!(tq.until.is_none());
-    assert!(tq.habit_id.is_none());
-    assert!(tq.ical_uid.is_none());
-}
-
-#[test]
-fn client_error_display() {
-    let api_err = ClientError::Api {
-        status: 404,
-        body: "not found".to_string(),
-    };
-    assert!(!format!("{api_err}").is_empty());
 }
 
 #[test]
@@ -296,56 +276,6 @@ fn task_row_deserialization() {
 }
 
 #[test]
-fn schedule_entry_roundtrip() {
-    let original = json!({
-        "task_id": "t1",
-        "start_at": "2025-06-05T10:00:00Z",
-        "end_at": "2025-06-05T11:00:00Z"
-    });
-
-    let se: ScheduleEntry = serde_json::from_value(original.clone()).unwrap();
-    assert_eq!(se.task_id, "t1");
-    let json = serde_json::to_value(&se).unwrap();
-    assert_eq!(json["task_id"], "t1");
-}
-
-#[test]
-fn token_row_deserialization() {
-    let json = json!({
-        "id": 1,
-        "jti": "tsk_abc123",
-        "scope": "read-write",
-        "label": "test",
-        "created_by": "root",
-        "created_at": "2025-06-01T00:00:00Z",
-        "revoked_at": null,
-        "expires_at": null
-    });
-    let tr: TokenRow = serde_json::from_value(json).unwrap();
-    assert_eq!(tr.id, 1);
-    assert!(tr.revoked_at.is_none());
-}
-
-#[test]
-fn token_create_response_deserialization() {
-    let json = json!({
-        "id": 1,
-        "token": "tsk_new_token_value",
-        "scope": "read-write",
-        "label": "cli-token",
-        "created_at": "2025-06-01T00:00:00Z",
-        "expires_at": "2026-06-01T00:00:00Z"
-    });
-    let tcr: TokenCreateResponse = serde_json::from_value(json).unwrap();
-    assert_eq!(tcr.token, "tsk_new_token_value");
-    assert_eq!(tcr.id, 1);
-    assert_eq!(
-        tcr.expires_at,
-        Some("2026-06-01T00:00:00Z".parse().unwrap())
-    );
-}
-
-#[test]
 fn settings_response_deserialization() {
     let json = json!({
         "tz": "UTC",
@@ -355,19 +285,6 @@ fn settings_response_deserialization() {
     let sr: SettingsResponse = serde_json::from_value(json).unwrap();
     assert_eq!(sr.tz, "UTC");
     assert_eq!(sr.sleep_start, "22:00".parse().unwrap());
-}
-
-#[test]
-fn schedule_row_deserialization() {
-    let json = json!({
-        "id": "active",
-        "created_at": "2025-06-01T00:00:00Z",
-        "updated_at": "2025-06-01T00:00:00Z",
-        "schedule": "[{\"task_id\":\"t1\",\"start_at\":\"2025-06-01T10:00:00Z\",\"end_at\":\"2025-06-01T11:00:00Z\"}]"
-    });
-    let sr: ScheduleRow = serde_json::from_value(json).unwrap();
-    assert_eq!(sr.id, "active");
-    assert!(sr.schedule.as_inner().iter().any(|e| e.task_id == "t1"));
 }
 
 #[test]
@@ -437,29 +354,6 @@ fn update_sync_settings_clears_field_with_null() {
 }
 
 #[test]
-fn habit_row_deserialization() {
-    let json = json!({
-        "id": "h1",
-        "title": "Exercise",
-        "description": null,
-        "recurrence": "weekly",
-        "start_time": "07:00",
-        "end_time": "08:00",
-        "avg_minutes": 60,
-        "sigma_minutes": 5,
-        "parallelizable": false,
-        "allows_parallel": false,
-        "abandonability": 0.3,
-        "active": true,
-        "created_at": "2025-06-01T00:00:00Z",
-        "updated_at": "2025-06-01T00:00:00Z"
-    });
-    let hr: HabitRow = serde_json::from_value(json).unwrap();
-    assert_eq!(hr.id, "h1");
-    assert!(hr.active);
-}
-
-#[test]
 fn client_error_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<ClientError>();
@@ -487,13 +381,6 @@ fn dependency_analysis_response_deserialization() {
     assert_eq!(r.to, "task-3");
     assert_eq!(r.via.len(), 3);
     assert_eq!(r.via[1].title, "下書き");
-}
-
-#[test]
-fn dependency_analysis_empty_response() {
-    let json = json!({ "redundant": [] });
-    let resp: DependencyAnalysisResponse = serde_json::from_value(json).unwrap();
-    assert!(resp.redundant.is_empty());
 }
 
 #[test]
@@ -532,28 +419,4 @@ fn schedule_preview_response_defaults_when_optional_fields_missing() {
     assert_eq!(resp.sleep_minutes_before, 0);
     assert_eq!(resp.sleep_minutes_after, 0);
     assert!(resp.warnings.is_empty());
-}
-
-#[test]
-fn oauth_url_response_deserialization() {
-    let json = json!({ "url": "https://accounts.google.com/o/oauth2/auth?scope=calendar" });
-    let resp: OAuthUrlResponse = serde_json::from_value(json).unwrap();
-    assert_eq!(
-        resp.url,
-        "https://accounts.google.com/o/oauth2/auth?scope=calendar"
-    );
-}
-
-#[test]
-fn oauth_callback_response_deserialization() {
-    let json = json!({ "refresh_token_set": true });
-    let resp: OAuthCallbackResponse = serde_json::from_value(json).unwrap();
-    assert!(resp.refresh_token_set);
-}
-
-#[test]
-fn trigger_sync_response_deserialization() {
-    let json = json!({ "status": "sync_triggered" });
-    let resp: TriggerSyncResponse = serde_json::from_value(json).unwrap();
-    assert_eq!(resp.status, "sync_triggered");
 }

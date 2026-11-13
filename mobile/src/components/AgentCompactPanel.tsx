@@ -48,7 +48,7 @@ interface SurfaceSpec {
   /** Optional existing session to resume. */
   sessionId?: string;
   /** Trusted input path for this turn. Voice surfaces should pass `voice`. */
-  inputPath?: 'voice' | 'screen' | 'notification' | 'ambient' | 'plain_text';
+  inputPath?: 'voice' | 'screen' | 'notification' | 'plain_text';
   /** Called when the surface turn finishes, whether approved or not. */
   onComplete?: () => void;
 }
@@ -128,10 +128,12 @@ function CompactPresentationView({
   presentation,
   onAction,
   onClarify,
+  busy = false,
 }: {
   presentation: Presentation;
   onAction?: (capability: ActionCapability) => void;
   onClarify?: (choice: string) => void;
+  busy?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makePresentationStyles(colors), [colors]);
@@ -216,7 +218,7 @@ function CompactPresentationView({
               onAction(action.capability);
             }
           }}
-          disabled={action.kind !== 'immediate' || !action.capability}
+          disabled={busy || action.kind !== 'immediate' || !action.capability}
         >
           <Text
             style={[
@@ -400,6 +402,65 @@ function AgentCompactPanelImpl({
   const abortRef = useRef<AbortController | null>(null);
   const pendingSessionRef = useRef<string | null>(null);
   const ttsPromiseRef = useRef(Promise.resolve());
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const generationRef = useRef(0);
+  const inFlightRef = useRef<{ generation: number } | null>(null);
+
+  // A request can finish after the sheet is closed or reused for another task.
+  // Its server-side write may already have happened, but its UI/callbacks must
+  // not affect the new panel. A synchronous lock also protects same-frame taps.
+  const invalidatePanel = useCallback(() => {
+    generationRef.current += 1;
+    inFlightRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    pendingSessionRef.current = null;
+  }, []);
+  const beginOperation = useCallback(() => {
+    if (!visibleRef.current || inFlightRef.current) return null;
+    const operation = { generation: generationRef.current };
+    inFlightRef.current = operation;
+    return operation;
+  }, []);
+  const isCurrent = useCallback(
+    (operation: { generation: number }) =>
+      visibleRef.current && operation.generation === generationRef.current,
+    [],
+  );
+  const finishOperation = useCallback(
+    (operation: { generation: number }) => {
+      if (inFlightRef.current !== operation) return;
+      inFlightRef.current = null;
+      if (isCurrent(operation)) {
+        setLoading(false);
+        setApprovalBusy(false);
+      }
+    },
+    [isCurrent],
+  );
+
+  useEffect(() => {
+    invalidatePanel();
+    setLoading(false);
+    setApprovalBusy(false);
+    setVoiceConfirming(false);
+    setSessionPermissions({});
+    setSessionId(null);
+    setApproval(null);
+    setResult(null);
+    setTurnPresentation(null);
+    setTurnText('');
+    setTurnError(null);
+    return invalidatePanel;
+  }, [
+    visible,
+    agentClient,
+    isSurface,
+    quickAction?.taskId,
+    quickAction?.mode,
+    invalidatePanel,
+  ]);
 
   useEffect(() => {
     if (!visible) {
@@ -450,7 +511,9 @@ function AgentCompactPanelImpl({
         }
         const next = ttsPromiseRef.current.then(async () => {
           try {
+            if (abort.signal.aborted) return;
             await ensureAudioConfigured();
+            if (abort.signal.aborted) return;
             await TakusuAudioModule.synthesizeAndPlay(text);
           } catch (e) {
             console.error('compact panel TTS failed:', e);
@@ -463,8 +526,10 @@ function AgentCompactPanelImpl({
         let sid = spec.sessionId ?? pendingSessionRef.current ?? null;
         if (!sid) {
           sid = await agentClient.createSession();
+          if (abort.signal.aborted) return;
           pendingSessionRef.current = sid;
         }
+        if (abort.signal.aborted) return;
         setSessionId(sid);
 
         const text = spec.transcript ?? '';
@@ -529,7 +594,7 @@ function AgentCompactPanelImpl({
                   } catch {
                     // Ignore TTS failures; the turn text is still displayed.
                   }
-                  spec.onComplete?.();
+                  if (!abort.signal.aborted) spec.onComplete?.();
                 })();
                 break;
             }
@@ -567,33 +632,39 @@ function AgentCompactPanelImpl({
 
   const handleQuickAction = useCallback(
     async (request: CapabilityRequest) => {
-      if (!agentClient || loading) return;
+      if (!agentClient) return;
+      const operation = beginOperation();
+      if (!operation) return;
       setLoading(true);
       try {
         let sid = pendingSessionRef.current;
         if (!sid) {
           sid = await agentClient.createSession();
+          if (!isCurrent(operation)) return;
           pendingSessionRef.current = sid;
           setSessionId(sid);
         }
         const presentation = await agentClient.quickAction(request, sid);
+        if (!isCurrent(operation)) return;
         if (presentation.type === 'change_proposal') {
           const pending = await agentClient.getApproval(sid);
+          if (!isCurrent(operation)) return;
           if (pending) {
             setApproval(pending);
             setResult(null);
             return;
           }
+          throw new Error('承認要求を取得できませんでした');
         }
         setResult(presentation);
         await quickAction?.onSuccess();
       } catch (e) {
-        showError(e, decodeError(e));
+        if (isCurrent(operation)) showError(e, decodeError(e));
       } finally {
-        setLoading(false);
+        finishOperation(operation);
       }
     },
-    [agentClient, loading, quickAction],
+    [agentClient, quickAction, beginOperation, isCurrent, finishOperation],
   );
 
   const handleComplete = useCallback(() => {
@@ -651,6 +722,9 @@ function AgentCompactPanelImpl({
   }, [handleQuickAction, quickAction, quantity, note]);
 
   const handleClose = useCallback(() => {
+    invalidatePanel();
+    setLoading(false);
+    setApprovalBusy(false);
     setResult(null);
     setQuantity('');
     setNote('');
@@ -661,7 +735,7 @@ function AgentCompactPanelImpl({
     setSessionId(null);
     pendingSessionRef.current = null;
     onClose();
-  }, [onClose]);
+  }, [onClose, invalidatePanel]);
 
   const handleApprove = useCallback(
     async (
@@ -670,7 +744,9 @@ function AgentCompactPanelImpl({
       grantedPermissions?: PermissionsMap,
       persistToProvider?: boolean,
     ) => {
-      if (!agentClient || !sessionId || !approval || approvalBusy) return;
+      if (!agentClient || !sessionId || !approval) return;
+      const operation = beginOperation();
+      if (!operation) return;
       setApprovalBusy(true);
       try {
         const resolution = await agentClient.resolveApproval(
@@ -680,6 +756,7 @@ function AgentCompactPanelImpl({
           `compact-approval-${Date.now()}`,
           decisions,
         );
+        if (!isCurrent(operation)) return;
 
         const positiveGranted: PermissionsMap = {};
         if (approve && grantedPermissions) {
@@ -697,16 +774,19 @@ function AgentCompactPanelImpl({
           await agentClient
             .updateSessionSettings(sessionId, newSessionPermissions)
             .catch((e: unknown) => {
+              if (!isCurrent(operation)) return;
               const message = e instanceof Error ? e.message : String(e);
               const errorText = `セッション権限の保存に失敗しました: ${message}`;
               void showError(errorText, '保存失敗');
               console.error('Failed to update session permissions:', e);
             });
 
+          if (!isCurrent(operation)) return;
           if (persistToProvider) {
             (async () => {
               try {
                 const settings = await loadSettings();
+                if (!isCurrent(operation)) return;
                 const active = settings.llmModels.find(
                   (m) => m.id === settings.activeLlmModel,
                 );
@@ -739,36 +819,39 @@ function AgentCompactPanelImpl({
           }
         }
 
+        if (!isCurrent(operation)) return;
         setApproval(null);
         if (isSurface) {
           setTurnPresentation(
-            approve ? (resolution.presentation ?? null) : null,
+            resolution.approved ? (resolution.presentation ?? null) : null,
           );
-          setTurnText(approve ? '承認しました' : '拒否しました');
+          setTurnText(resolution.approved ? '承認しました' : '拒否しました');
         } else {
           setResult(
-            approve
+            resolution.approved
               ? (resolution.presentation ?? {
                   type: 'text',
                   text: '承認しました',
                 })
-              : null,
+              : { type: 'text', text: '拒否しました' },
           );
-          if (approve) {
+          if (resolution.approved) {
             await quickAction?.onSuccess();
           }
         }
       } catch (e) {
-        showError(e, decodeError(e));
+        if (isCurrent(operation)) showError(e, decodeError(e));
       } finally {
-        setApprovalBusy(false);
+        finishOperation(operation);
       }
     },
     [
       agentClient,
       sessionId,
       approval,
-      approvalBusy,
+      beginOperation,
+      isCurrent,
+      finishOperation,
       sessionPermissions,
       isSurface,
       quickAction,
@@ -784,6 +867,8 @@ function AgentCompactPanelImpl({
     if (surfaceProp.inputPath !== 'voice') return;
     if (voiceApprovalAttemptedRef.current) return;
 
+    let cancelled = false;
+    const generation = generationRef.current;
     const attempt = async () => {
       voiceApprovalAttemptedRef.current = true;
       setVoiceConfirming(true);
@@ -794,6 +879,12 @@ function AgentCompactPanelImpl({
           approval,
           surfaceProp.inputPath ?? 'voice',
         );
+        if (
+          cancelled ||
+          !visibleRef.current ||
+          generation !== generationRef.current
+        )
+          return;
         if (decision === 'approve') {
           await handleApprove(true);
         } else if (decision === 'deny') {
@@ -802,15 +893,22 @@ function AgentCompactPanelImpl({
       } catch (e) {
         console.error('voice approval confirmation failed:', e);
       } finally {
-        setVoiceConfirming(false);
+        if (!cancelled && generation === generationRef.current)
+          setVoiceConfirming(false);
       }
     };
     void attempt();
+    return () => {
+      cancelled = true;
+    };
   }, [isSurface, approval, sessionId, agentClient, surfaceProp, handleApprove]);
 
   const handlePresentationAction = useCallback(
     async (capability: ActionCapability) => {
       if (!agentClient) return;
+      const operation = beginOperation();
+      if (!operation) return;
+      setLoading(true);
       const sid = isSurface
         ? sessionId
         : (pendingSessionRef.current ?? undefined);
@@ -819,8 +917,10 @@ function AgentCompactPanelImpl({
           capability,
           sid ?? undefined,
         );
+        if (!isCurrent(operation)) return;
         if (presentation.type === 'change_proposal' && sid) {
           const pending = await agentClient.getApproval(sid);
+          if (!isCurrent(operation)) return;
           if (pending) {
             setApproval(pending);
             if (isSurface) {
@@ -838,10 +938,20 @@ function AgentCompactPanelImpl({
           await quickAction?.onSuccess();
         }
       } catch (e) {
-        showError(e, decodeError(e));
+        if (isCurrent(operation)) showError(e, decodeError(e));
+      } finally {
+        finishOperation(operation);
       }
     },
-    [agentClient, isSurface, quickAction, sessionId],
+    [
+      agentClient,
+      isSurface,
+      quickAction,
+      sessionId,
+      beginOperation,
+      isCurrent,
+      finishOperation,
+    ],
   );
 
   const title = useMemo(() => {
@@ -898,6 +1008,7 @@ function AgentCompactPanelImpl({
           <CompactPresentationView
             presentation={result}
             onAction={handlePresentationAction}
+            busy={loading || approvalBusy}
           />
         </View>
       );
@@ -1020,6 +1131,7 @@ function AgentCompactPanelImpl({
           <CompactPresentationView
             presentation={turnPresentation}
             onAction={handlePresentationAction}
+            busy={loading || approvalBusy}
           />
         </View>
       );
@@ -1057,20 +1169,27 @@ function AgentCompactPanelImpl({
       animationType="slide"
       onRequestClose={handleClose}
     >
-      <Pressable style={styles.overlay} onPress={handleClose}>
+      <View style={styles.overlay}>
+        {/* Keep the backdrop outside the sheet's responder ancestry. A disabled
+            action must not bubble a tap into a request to dismiss the panel. */}
+        <Pressable
+          accessibilityLabel="背景を閉じる"
+          style={StyleSheet.absoluteFill}
+          onPress={handleClose}
+        />
         <View style={styles.sheet}>
           <View style={styles.header}>
             <View>
               <Text style={styles.headerTitle}>{title}</Text>
               <Text style={styles.reference}>{reference}</Text>
             </View>
-            <PressableScale onPress={handleClose}>
+            <PressableScale accessibilityLabel="閉じる" onPress={handleClose}>
               <Ionicons name="close" size={24} color={colors.textOnCard} />
             </PressableScale>
           </View>
           {isSurface ? renderSurfaceBody() : renderQuickActionBody()}
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

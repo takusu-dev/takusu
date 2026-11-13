@@ -162,6 +162,7 @@ fn build_api_router(open_api: &mut OpenApi) -> Router<AppState> {
             api::get(handlers::habit::step_dependency_analysis),
         )
         .api_route("/schedule", api::get(handlers::schedule::get_schedule))
+        .api_route("/schedule/revision", api::get(handlers::schedule::revision))
         .api_route(
             "/schedule/generate",
             api::post(handlers::schedule::generate_schedule),
@@ -222,63 +223,11 @@ fn build_api_router(open_api: &mut OpenApi) -> Router<AppState> {
         .api_route("/memory/{id}", api::get(handlers::memory::get_memory))
         .api_route("/memory/{id}", api::patch(handlers::memory::update_memory))
         .api_route("/memory/{id}", api::delete(handlers::memory::delete_memory))
-        .api_route("/events", api::get(handlers::events::list_events))
-        .api_route("/events", api::post(handlers::events::insert_event))
-        .api_route("/events/revision", api::get(handlers::events::revision))
-        .api_route("/events/snapshot", api::get(handlers::events::snapshot))
-        .api_route(
-            "/events/evaluate",
-            api::post(handlers::events::evaluate_events),
-        )
-        .api_route("/events/commit", api::post(handlers::events::commit_events))
-        .api_route(
-            "/events/{event_id}/claim",
-            api::post(handlers::events::claim_event),
-        )
-        .api_route(
-            "/events/{event_id}/delivery",
-            api::get(handlers::events::delivery_mode),
-        )
-        .api_route(
-            "/events/{event_id}/acknowledge",
-            api::post(handlers::events::acknowledge_event),
-        )
-        .api_route(
-            "/events/{event_id}/state",
-            api::put(handlers::events::update_event_state),
-        )
         .api_route(
             "/workers/health",
             api::get(handlers::settings::workers_health),
         )
-        .api_route("/devices", api::post(handlers::device::create_device))
-        .api_route("/devices", api::get(handlers::device::list_devices))
-        .api_route("/devices/{id}", api::get(handlers::device::get_device))
-        .api_route("/devices/{id}", api::patch(handlers::device::update_device))
-        .api_route(
-            "/devices/{id}",
-            api::delete(handlers::device::delete_device),
-        )
-        .api_route(
-            "/devices/{id}/heartbeat",
-            api::post(handlers::device::refresh_heartbeat),
-        )
-        .api_route(
-            "/devices/{id}/lease",
-            api::post(handlers::device::refresh_lease),
-        )
-        .api_route(
-            "/devices/{id}/resident",
-            api::get(handlers::device::resolve_resident_authority),
-        )
-        .api_route(
-            "/devices/{id}/speech",
-            api::get(handlers::device::get_speech_capability),
-        )
-        .api_route(
-            "/devices/{id}/suppress",
-            api::post(handlers::device::suppress_device),
-        )
+        .api_route("/coverage", api::get(handlers::coverage::get_coverage))
         .api_route(
             "/coverage/confirmations",
             api::post(handlers::coverage::create_coverage_confirmation),
@@ -308,8 +257,7 @@ pub fn router(state: AppState) -> Router {
         auth::auth_middleware,
     ));
 
-    // Agent routes for the desktop resident daemon (WI-7). They live under
-    // `/api/agent/v1/` and use the in-process `AgentApiState`.
+    // Conversation routes under `/api/agent/v1/` use the in-process agent state.
     let agent_router = takusu_agent::transport::router(state.agent.clone());
 
     Router::new()

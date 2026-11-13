@@ -51,10 +51,9 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     const actionId = data.actionIdentifier;
     if (!isKnownAction(actionId)) return;
 
-    const settings = await loadSettings();
-    if (!settings.workersUrl || !settings.workersToken) return;
-
     try {
+      const settings = await loadSettings();
+      if (!settings.workersUrl || !settings.workersToken) return;
       const client = await (async (): Promise<TakusuClient> => {
         const maxAttempts = 10;
         const delayMs = 200;

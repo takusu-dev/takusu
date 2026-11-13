@@ -1,8 +1,9 @@
 # Project Overview
 
-takusu is a planner that automatically builds user schedules and a voice
-assistant using LLM as the UI. The design document is `doc/proposal.typ`
-(in Japanese).
+takusu is a planner that automatically builds user schedules, with an LLM UI
+for explicitly started voice conversations. The current direction is
+`doc/plan/button-voice-agent.md`; the resident-agent plans are historical.
+`doc/proposal.typ` contains the original design (in Japanese).
 
 - **License**: MIT
 - **Repository**: https://github.com/satler-git/takusu

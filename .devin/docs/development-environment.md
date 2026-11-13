@@ -30,8 +30,6 @@ provides:
 | `cargo run --example daily` | Run daily schedule example |
 | `cargo run -p takusu-cli -- --help` | Run CLI client |
 | `cargo run -p takusu-local` | Start local server |
-| `cargo run -p takusu-audio-cli -- record` | Record microphone audio |
-| `cargo run -p takusu-audio-cli -- transcribe audio.wav` | Transcribe a WAV file with Sherpa-ONNX |
 | `./scripts/issue-view.sh list [--label L] [--assignee A] [--state S]` | List GitHub issues (TSV: number, title, labels, assignees, state) |
 | `./scripts/issue-view.sh show <N>` | Show issue title, body, labels, assignees, and full comment thread |
 | `./scripts/issue-assign.sh <N> [<N>...] [--assignee <user>]` | Assign an unassigned issue to the current user (or another user) |

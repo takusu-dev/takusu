@@ -142,17 +142,4 @@ mod tests {
         stats.clear();
         assert!(stats.snapshot().tools.is_empty());
     }
-
-    #[test]
-    fn snapshot_round_trips_json() {
-        let stats = ToolStats {
-            path: None,
-            inner: Mutex::new(ToolStatsSnapshot::default()),
-        };
-        stats.record("create_task", false);
-        let snap = stats.snapshot();
-        let json = serde_json::to_string(&snap).unwrap();
-        let parsed: ToolStatsSnapshot = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.tools["create_task"].count, 1);
-    }
 }

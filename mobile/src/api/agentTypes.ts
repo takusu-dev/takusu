@@ -485,7 +485,6 @@ function isValidInputPath(v: unknown): v is InputPath {
     v === 'screen_capability' ||
     v === 'notification_capability' ||
     v === 'explicit_voice_session' ||
-    v === 'ambient_wake_word' ||
     v === 'plain_text'
   );
 }
@@ -898,7 +897,6 @@ export type InputPath =
   | 'screen_capability'
   | 'notification_capability'
   | 'explicit_voice_session'
-  | 'ambient_wake_word'
   | 'plain_text';
 
 export type QuickAction =
@@ -960,43 +958,6 @@ export interface StartTimeNotification {
   /** ISO 8601 delivery time. */
   scheduled_at: string;
   check_in: Presentation;
-}
-
-/** Immutable event-ledger row replayed to a device (WI-9). */
-export interface EventLedgerRow {
-  id: string;
-  kind: string;
-  task_id?: string | null;
-  /** JSON-encoded typed Presentation kept immutable by the server. */
-  presentation: string;
-  urgency: string;
-  schedule_revision: number;
-  distribution_revision?: number | null;
-  observation_kind: string;
-  delivery_state:
-    | 'pending_delivery'
-    | 'delivered'
-    | 'deferred_quiet_hours'
-    | 'acknowledged'
-    | 'ignored'
-    | 'resolved';
-  created_at: string;
-  delivered_at?: string | null;
-}
-
-export interface EventEvaluationResult {
-  due_events: unknown[];
-  next_eval_at?: string | null;
-}
-
-export type DeliveryMode =
-  | 'speak'
-  | 'notify'
-  | 'suppress'
-  | 'defer_quiet_hours';
-
-export interface DeliveryModeResponse {
-  mode: DeliveryMode;
 }
 
 /** Response body for the start-time notification endpoint (Versioned flattens it). */

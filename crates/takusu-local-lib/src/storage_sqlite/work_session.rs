@@ -6,9 +6,9 @@
 
 use takusu_contracts::{
     AttachWorkSession, ConvertWorkSession, EstimatorBand, EstimatorResult, EstimatorStateRow,
-    EvaluationEstimator, EvaluationTaskProgress, ProgressEventRow, RecordWorkSessionProgress,
-    StartWorkSession, StorageError, TaskProgress, TaskRow, UndoWorkSession, UndoWorkSessionResult,
-    WorkSessionProgressResult, WorkSessionRow, storage::StorageResult,
+    ProgressEventRow, RecordWorkSessionProgress, StartWorkSession, StorageError, TaskProgress,
+    TaskRow, UndoWorkSession, UndoWorkSessionResult, WorkSessionProgressResult, WorkSessionRow,
+    storage::StorageResult,
 };
 use takusu_types::estimator::{
     DurationDistribution, InterventionBand, effective_distribution, next_crossing_time,
@@ -1531,96 +1531,4 @@ pub(crate) async fn get_task_progress(
         total_active_minutes,
         estimator,
     })
-}
-
-/// Fetch progress for multiple tasks in a fixed number of queries.
-///
-/// Returns one [`EvaluationTaskProgress`] per supplied task. Active minutes are
-/// summed from work sessions (not progress events), estimator state and
-/// task-kind priors are loaded with one query each, and all are grouped in
-/// memory. This avoids the N+1 `get_task_progress` round-trips inside the
-/// snapshot transaction.
-pub(crate) async fn batch_evaluation_progress(
-    conn: &mut sqlx::SqliteConnection,
-    tasks: &[TaskRow],
-) -> StorageResult<Vec<EvaluationTaskProgress>> {
-    if tasks.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
-    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-
-    let sessions_sql = format!(
-        "SELECT id, task_id, title, note, quantity_total, quantity_done, quantity_unit, started_at, ended_at, created_at FROM work_sessions WHERE task_id IN ({placeholders}) ORDER BY started_at ASC"
-    );
-    let mut sessions_q =
-        sqlx::query_as::<_, WorkSessionRow>(sqlx::AssertSqlSafe(sessions_sql.as_str()));
-    for id in &ids {
-        sessions_q = sessions_q.bind(id);
-    }
-    let sessions: Vec<WorkSessionRow> = sessions_q.fetch_all(&mut *conn).await.map_err(map_err)?;
-
-    let state_sql = format!(
-        "SELECT task_id, revision, mean_minutes, sigma_minutes, source, updated_at, band, next_crossing_time FROM estimator_state WHERE task_id IN ({placeholders})"
-    );
-    let mut state_q =
-        sqlx::query_as::<_, EstimatorStateRow>(sqlx::AssertSqlSafe(state_sql.as_str()));
-    for id in &ids {
-        state_q = state_q.bind(id);
-    }
-    let states: Vec<EstimatorStateRow> = state_q.fetch_all(&mut *conn).await.map_err(map_err)?;
-
-    let mut state_by_task: std::collections::HashMap<String, EstimatorStateRow> =
-        std::collections::HashMap::new();
-    for state in states {
-        state_by_task.insert(state.task_id.clone(), state);
-    }
-
-    let mut active_minutes_by_task: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::new();
-    for session in sessions {
-        if let Some(task_id) = session.task_id.as_ref() {
-            *active_minutes_by_task.entry(task_id.clone()).or_default() +=
-                session_minutes(&session);
-        }
-    }
-
-    let mut result = Vec::with_capacity(tasks.len());
-    for task in tasks {
-        let total_active_minutes = active_minutes_by_task.get(&task.id).copied().unwrap_or(0);
-
-        let estimator = if task.fixed {
-            None
-        } else if let Some(state) = state_by_task.get(&task.id) {
-            Some(EvaluationEstimator {
-                revision: state.revision,
-                mean_minutes: state.mean_minutes,
-                sigma_minutes: state.sigma_minutes,
-                band: state.band,
-                next_crossing_time: state.next_crossing_time,
-            })
-        } else {
-            let task_kind_prior = load_task_kind_prior(&mut *conn, task).await?;
-            let distribution = effective_distribution(
-                task.avg_minutes as f64,
-                task.sigma_minutes as f64,
-                task_kind_prior,
-            );
-            Some(EvaluationEstimator {
-                revision: 0,
-                mean_minutes: distribution.mu,
-                sigma_minutes: distribution.sigma,
-                band: None,
-                next_crossing_time: None,
-            })
-        };
-
-        result.push(EvaluationTaskProgress {
-            task_id: task.id.clone(),
-            total_active_minutes,
-            estimator,
-        });
-    }
-    Ok(result)
 }

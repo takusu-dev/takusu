@@ -50,9 +50,7 @@ takusu-contracts = { path = "crates/takusu-contracts" }
 takusu-habit = { path = "crates/takusu-habit" }
 takusu-local-lib = { path = "crates/takusu-local-lib", default-features = false }
 takusu-local = { path = "crates/takusu-local", default-features = false }
-takusu-web = { path = "crates/takusu-web", default-features = false }
 google-cal = { path = "crates/google-cal" }
-takusu-tui = { path = "crates/takusu-tui" }
 
 [profile.dev.package."tikv-jemalloc-sys"]
 # Build the C jemalloc sources with optimizations even in dev/test. This avoids

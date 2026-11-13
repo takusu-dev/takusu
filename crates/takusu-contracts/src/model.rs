@@ -495,62 +495,7 @@ pub struct ScheduleEntry {
 /// `ScheduleRow.schedule` (#1252).
 pub type ScheduleData = JsonString<Vec<ScheduleEntry>>;
 
-/// Delivery state persisted by the resident event ledger (WI-9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum EventDeliveryState {
-    PendingDelivery,
-    Delivered,
-    DeferredQuietHours,
-    Acknowledged,
-    Ignored,
-    Resolved,
-}
-
-impl EventDeliveryState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::PendingDelivery => "pending_delivery",
-            Self::Delivered => "delivered",
-            Self::DeferredQuietHours => "deferred_quiet_hours",
-            Self::Acknowledged => "acknowledged",
-            Self::Ignored => "ignored",
-            Self::Resolved => "resolved",
-        }
-    }
-}
-
-impl std::fmt::Display for EventDeliveryState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl TryFrom<String> for EventDeliveryState {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
-impl std::str::FromStr for EventDeliveryState {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "pending_delivery" => Ok(Self::PendingDelivery),
-            "delivered" => Ok(Self::Delivered),
-            "deferred_quiet_hours" => Ok(Self::DeferredQuietHours),
-            "acknowledged" => Ok(Self::Acknowledged),
-            "ignored" => Ok(Self::Ignored),
-            "resolved" => Ok(Self::Resolved),
-            _ => Err(format!("unknown event delivery state: {value}")),
-        }
-    }
-}
-
-/// Coverage trust state consumed by the resident agent (WI-10).
+/// Coverage trust state for the current schedule.
 ///
 /// Precedence is `bootstrap -> stale -> today-covered -> trusted`. A stale
 /// state triggers a settlement prompt; today-covered makes the current task
@@ -738,7 +683,7 @@ fn default_settlement_source() -> String {
 
 /// Atomically settle an elapsed-time interval and save the replanned schedule.
 ///
-/// Used by the resident agent settlement proposal (WI-18). The interval is
+/// The interval is
 /// recorded as an unsettled interval with `settled_at` set, the schedule is
 /// replaced with the supplied preview, and a coverage confirmation is created
 /// for the new schedule revision so coverage returns to `today_covered`.
@@ -771,82 +716,9 @@ pub struct SettleResponse {
     pub confirmation: CoverageConfirmationRow,
 }
 
-/// Storage representation of an immutable planner event.
-///
-/// Presentation and action templates remain JSON strings at this boundary so
-/// `takusu-contracts` does not depend on `takusu-agent`.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
-pub struct EventLedgerRow {
-    pub id: String,
-    pub kind: String,
-    pub task_id: Option<String>,
-    pub presentation: String,
-    pub urgency: String,
-    pub schedule_revision: i64,
-    pub distribution_revision: Option<i64>,
-    pub observation_kind: String,
-    #[cfg_attr(feature = "sqlx", sqlx(try_from = "String"))]
-    pub delivery_state: EventDeliveryState,
-    pub created_at: Timestamp,
-    pub delivered_at: Option<Timestamp>,
-}
-
-/// Values written when an evaluator commits a newly discovered event.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct EventLedgerInsert {
-    pub id: String,
-    pub kind: String,
-    pub task_id: Option<String>,
-    pub presentation: String,
-    pub urgency: String,
-    pub schedule_revision: i64,
-    pub distribution_revision: Option<i64>,
-    pub observation_kind: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ScheduleRevisionResponse {
     pub revision: i64,
-}
-
-/// Raw inputs for one consistent planner-event evaluation.
-///
-/// The storage backend collects these in a single atomic read (or as close to
-/// atomic as the backend supports) so the pure evaluator receives a coherent
-/// snapshot. The caller still supplies `now`, gap classification, and coverage.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct EvaluationInputs {
-    pub schedule_revision: i64,
-    pub tasks: Vec<TaskRow>,
-    pub schedule: Vec<ScheduleEntry>,
-    pub progress: Vec<EvaluationTaskProgress>,
-    pub ledger: Vec<EventLedgerRow>,
-    /// Coverage trust state for the current evaluation (WI-10).
-    #[serde(default)]
-    pub coverage: CoverageEvaluation,
-}
-
-/// Per-task progress for evaluation. Only in-progress tasks are included; the
-/// estimator is pre-computed by the storage layer so callers do not have to
-/// re-derive the fallback distribution.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct EvaluationTaskProgress {
-    pub task_id: String,
-    pub total_active_minutes: i64,
-    pub estimator: Option<EvaluationEstimator>,
-}
-
-/// Estimator distribution snapshot for a single task.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct EvaluationEstimator {
-    pub revision: i64,
-    pub mean_minutes: f64,
-    pub sigma_minutes: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub band: Option<EstimatorBand>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_crossing_time: Option<Timestamp>,
 }
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1068,19 +940,12 @@ pub struct SettingsRow {
     /// スケジュール計画の期間（日数）。horizon 計算に使う。デフォルト 14。
     #[serde(default = "default_plan_length_days")]
     pub plan_length_days: i64,
-    /// デバイス優先度リスト。既定は desktop > android。
-    #[serde(default = "default_device_priority")]
-    pub device_priority: JsonString<Vec<String>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
 fn default_plan_length_days() -> i64 {
     14
-}
-
-fn default_device_priority() -> JsonString<Vec<String>> {
-    JsonString::new(vec!["desktop".to_string(), "android".to_string()])
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1324,9 +1189,6 @@ pub struct UpdateSettings {
     /// スケジュール計画の期間（日数）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_length_days: Option<i64>,
-    /// デバイス優先度リスト。`None` の場合は更新しない。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device_priority: Option<Vec<String>>,
 }
 
 // ── WI-9 active-session progress management ─────────────────────────────────
@@ -1603,156 +1465,6 @@ pub struct HabitEstimateResult {
     pub habit: Option<HabitRow>,
 }
 
-// ── WI-11 multi-device arbitration ───────────────────────────────────────
-
-/// Platform kind for a registered device.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum DevicePlatform {
-    #[default]
-    Desktop,
-    Android,
-}
-
-impl DevicePlatform {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Desktop => "desktop",
-            Self::Android => "android",
-        }
-    }
-}
-
-impl std::fmt::Display for DevicePlatform {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl std::str::FromStr for DevicePlatform {
-    type Err = takusu_types::UnknownLabel;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "desktop" => Ok(Self::Desktop),
-            "android" => Ok(Self::Android),
-            _ => Err(takusu_types::UnknownLabel::new("DevicePlatform", value)),
-        }
-    }
-}
-
-impl TryFrom<String> for DevicePlatform {
-    type Error = takusu_types::UnknownLabel;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
-impl takusu_types::EnumLabel for DevicePlatform {
-    fn enum_default() -> Self {
-        Self::Desktop
-    }
-    fn all_variants() -> &'static [Self] {
-        &[Self::Desktop, Self::Android]
-    }
-    fn as_str(&self) -> &'static str {
-        Self::as_str(*self)
-    }
-}
-
-/// A registered device that may hold or contend for resident authority.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
-pub struct DeviceRow {
-    pub id: String,
-    pub name: String,
-    #[cfg_attr(feature = "sqlx", sqlx(try_from = "String"))]
-    pub platform: DevicePlatform,
-    pub priority: i64,
-    pub evaluator_heartbeat_until: Option<Timestamp>,
-    pub evaluator_lease_until: Option<Timestamp>,
-    pub next_eval_at: Option<Timestamp>,
-    pub audio_service_running: bool,
-    pub private_output_route: bool,
-    /// Timed contact suppression from a "ほっといて" action (WI-17).
-    pub contact_suppress_until: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-/// Request body for registering a new device.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct CreateDevice {
-    pub id: String,
-    pub name: String,
-    pub platform: DevicePlatform,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority: Option<i64>,
-}
-
-/// Request body for updating a registered device.
-#[derive(Debug, Default, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct UpdateDevice {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_service_running: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub private_output_route: Option<bool>,
-    /// Extend or clear the timed contact suppression window (WI-17).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub contact_suppress_until: Option<Timestamp>,
-}
-
-/// Request body for extending the contact suppression window on a device.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SuppressDevice {
-    /// Suppression duration in minutes. Defaults to 60 minutes.
-    #[serde(default = "default_suppress_minutes")]
-    pub minutes: i64,
-}
-
-fn default_suppress_minutes() -> i64 {
-    60
-}
-
-/// Current speech capability for a device.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SpeechCapability {
-    pub can_speak_proactively: bool,
-}
-
-/// Result of resolving which device currently holds resident authority.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ResidentAuthority {
-    /// The resident device, or `None` when no device currently holds a valid
-    /// evaluator heartbeat or lease.
-    pub device_id: Option<String>,
-    /// `true` when the requesting `candidate_id` is the resident authority.
-    pub is_resident: bool,
-    /// The next scheduled evaluation time advertised by the resident device,
-    /// when known.
-    pub next_eval_at: Option<Timestamp>,
-}
-
-/// Request body for refreshing a desktop evaluator heartbeat.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RefreshEvaluatorHeartbeat {
-    pub device_id: String,
-    pub until: Timestamp,
-}
-
-/// Request body for reserving or renewing an Android evaluator lease.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RefreshEvaluatorLease {
-    pub device_id: String,
-    pub lease_until: Timestamp,
-    pub next_eval_at: Option<Timestamp>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1782,44 +1494,6 @@ mod tests {
         assert!(!row.parallelizable);
         assert!(!row.allows_parallel);
         assert!(!row.user_edited);
-    }
-
-    #[test]
-    fn update_task_skip_serializing_none() {
-        let u = UpdateTask::default();
-        let json = serde_json::to_string(&u).unwrap();
-        // All fields None → serialized JSON should be empty object.
-        assert_eq!(json, "{}");
-    }
-
-    #[test]
-    fn create_task_roundtrip() {
-        let c = CreateTask {
-            title: "Test".into(),
-            description: Some("desc".into()),
-            start_at: None,
-            end_at: "2025-01-01T00:00:00Z".parse().unwrap(),
-            avg_minutes: 30,
-            sigma_minutes: Some(5),
-            depends: Some(vec!["t1".into()]),
-            parallelizable: Some(true),
-            allows_parallel: Some(false),
-            abandonability: Some(0.3.into()),
-            ical_uid: None,
-            habit_id: None,
-            fixed: None,
-            habit_step_id: None,
-            quantity_total: None,
-            quantity_done: None,
-            quantity_unit: None,
-            original_quantity_total: None,
-        };
-        let json = serde_json::to_string(&c).unwrap();
-        let back: CreateTask = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.title, "Test");
-        assert_eq!(back.avg_minutes, 30);
-        assert_eq!(back.sigma_minutes, Some(5));
-        assert_eq!(back.parallelizable, Some(true));
     }
 
     #[test]

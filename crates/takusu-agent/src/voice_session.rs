@@ -1,6 +1,6 @@
 //! Continuous voice session loop.
 //!
-//! [`VoiceSession`] runs the minimal resident voice loop: after an explicit
+//! [`VoiceSession`] runs a voice conversation: after an explicit
 //! start it repeatedly captures one utterance, routes it through the agent,
 //! optionally speaks the reply, and then keeps listening until the user ends
 //! the session or an idle timeout fires. The session is backend-agnostic: it
@@ -31,8 +31,6 @@ use crate::{AgentError, TurnResult};
 pub enum InputOrigin {
     /// The user spoke the utterance (session started by voice).
     Voice,
-    /// An always-listening wake word triggered this turn.
-    Ambient,
     /// The user typed it into the open session.
     Text,
     /// A reactive event is being handled inside the session.
@@ -45,7 +43,7 @@ impl InputOrigin {
     /// Only voice-origin turns auto-speak inside a session. Text and
     /// background turns surface through the ordinary notification path.
     pub fn auto_speaks(self) -> bool {
-        matches!(self, InputOrigin::Voice | InputOrigin::Ambient)
+        matches!(self, InputOrigin::Voice)
     }
 }
 
@@ -258,9 +256,7 @@ impl VoiceSession {
             .await
             {
                 Ok(Ok(processed)) => processed,
-                Ok(Err(VoiceSessionError::UserCancelled)) => {
-                    return SessionOutcome::UserExited
-                }
+                Ok(Err(VoiceSessionError::UserCancelled)) => return SessionOutcome::UserExited,
                 Ok(Err(e)) if e.is_recoverable() => {
                     consecutive_errors += 1;
                     if consecutive_errors >= self.config.max_consecutive_errors {
@@ -281,7 +277,8 @@ impl VoiceSession {
             consecutive_errors = 0;
             // Real activity (a successful turn) resets the idle deadline so
             // the session survives long conversations.
-            idle.as_mut().reset(tokio::time::Instant::now() + self.config.idle_timeout);
+            idle.as_mut()
+                .reset(tokio::time::Instant::now() + self.config.idle_timeout);
             if let Some(text) = processed.barge_in {
                 barge_in = Some(text);
             }
@@ -366,9 +363,8 @@ mod tests {
     }
 
     #[test]
-    fn auto_speaks_for_voice_and_ambient_origins() {
+    fn auto_speaks_for_voice_origin() {
         assert!(InputOrigin::Voice.auto_speaks());
-        assert!(InputOrigin::Ambient.auto_speaks());
         assert!(!InputOrigin::Text.auto_speaks());
         assert!(!InputOrigin::Background.auto_speaks());
     }
@@ -532,33 +528,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn turn_timeout_is_recoverable() {
+    async fn process_timeout_returns_to_listening() {
         let session = VoiceSession::new(
             VoiceSessionConfig {
-                idle_timeout: Duration::from_millis(180),
-                turn_timeout: Duration::from_millis(100),
-                process_timeout: Duration::from_millis(150),
-                max_consecutive_errors: 5,
+                process_timeout: Duration::from_millis(10),
+                ..Default::default()
             },
             InputOrigin::Voice,
             InputPath::ExplicitVoiceSession,
         );
-        struct SlowProcessIo;
+        struct SlowProcessIo {
+            utterances: std::collections::VecDeque<&'static str>,
+            processed: Vec<String>,
+        }
         #[async_trait::async_trait]
         impl VoiceSessionIo for SlowProcessIo {
             async fn capture(
                 &mut self,
                 _o: InputOrigin,
             ) -> Result<Option<String>, VoiceSessionError> {
-                Ok(Some("hello".into()))
+                self.utterances
+                    .pop_front()
+                    .map(|text| Some(text.into()))
+                    .ok_or(VoiceSessionError::UserCancelled)
             }
             async fn process(
                 &mut self,
-                _t: &str,
+                text: &str,
                 _o: InputOrigin,
                 _p: InputPath,
             ) -> Result<ProcessedTurn, VoiceSessionError> {
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                self.processed.push(text.into());
+                if text == "first" {
+                    return std::future::pending().await;
+                }
                 Ok(ProcessedTurn {
                     result: TurnResult {
                         text: String::new(),
@@ -572,9 +575,15 @@ mod tests {
                 })
             }
         }
-        let mut io = SlowProcessIo;
-        let outcome = session.run(&mut io).await;
-        assert_eq!(outcome, SessionOutcome::IdleTimeout);
+        let mut io = SlowProcessIo {
+            utterances: ["first", "second"].into(),
+            processed: Vec::new(),
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(5), session.run(&mut io))
+            .await
+            .expect("a stalled turn must time out");
+        assert_eq!(outcome, SessionOutcome::UserExited);
+        assert_eq!(io.processed, ["first", "second"]);
     }
 
     #[tokio::test]

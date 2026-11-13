@@ -9,9 +9,9 @@ use takusu_local::router::router as build_router;
 use takusu_local::state::{AppState, build_agent_state};
 use takusu_local_lib::app::TakusuApp;
 use takusu_local_lib::config::LocalConfig;
+use takusu_local_lib::generate_root_jwt;
 use takusu_local_lib::storage_sqlite::SqliteStorage;
 use takusu_local_lib::token_cache::TokenCache;
-use takusu_local_lib::{DEFAULT_AUD, generate_root_jwt, jwt};
 use tokio::sync::RwLock;
 use tower::ServiceExt;
 
@@ -127,54 +127,267 @@ async fn authorized_with_root_token() {
 }
 
 #[tokio::test]
-async fn token_crud() {
-    let (state, pool) = setup().await;
-    let app = build_router(state);
-
-    let req = auth_req_body(
-        Method::POST,
-        "/api/tokens",
-        json!({ "label": "test-device" }),
-    );
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    let new_token = body["token"].as_str().unwrap();
-    assert_eq!(new_token.split('.').count(), 3, "token should be a JWT");
-
-    let claims = jwt::verify(JWT_SECRET, new_token, DEFAULT_AUD).unwrap();
-    let jti = claims.jti;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tokens WHERE jti = ?")
-        .bind(&jti)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
-
-    let (state2, pool2) = setup().await;
-    sqlx::query(
-        "INSERT INTO tokens (jti, scope, label, created_by) VALUES (?, 'read-write', ?, 'root')",
-    )
-    .bind(&jti)
-    .bind("test-device")
-    .execute(&pool2)
-    .await
-    .unwrap();
-    let app2 = build_router(state2);
-    let req = Request::builder()
-        .uri("/api/tasks")
-        .header("authorization", format!("Bearer {new_token}"))
-        // new_token is a JWT signed with JWT_SECRET, so it is still valid.
+async fn schedule_revision_requires_authentication() {
+    let (state, _) = setup().await;
+    let request = Request::builder()
+        .uri("/api/schedule/revision")
         .body(Body::empty())
         .unwrap();
-    let res = app2.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
+    let response = build_router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
 
-    let list_req = auth_req(Method::GET, "/api/tokens");
-    let res = app2.oneshot(list_req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let list: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    assert_eq!(list.as_array().unwrap().len(), 1);
+#[tokio::test]
+async fn coverage_requires_authentication() {
+    let (state, _) = setup().await;
+    let request = Request::builder()
+        .uri("/api/coverage")
+        .body(Body::empty())
+        .unwrap();
+    let response = build_router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn coverage_starts_in_bootstrap_without_resident_evaluation() {
+    let (state, _) = setup().await;
+    let response = build_router(state)
+        .oneshot(auth_req(Method::GET, "/api/coverage"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let coverage: serde_json::Value =
+        serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+    assert_eq!(coverage["state"], "bootstrap");
+    assert_eq!(coverage["confirmations"], json!([]));
+    assert_eq!(coverage["unsettled_intervals"], json!([]));
+    assert_eq!(coverage["unclassified_gaps"], json!([]));
+}
+
+#[tokio::test]
+async fn coverage_confirmation_computes_today_covered_and_trusted_without_evaluator() {
+    // Each source gets a fresh database so timestamp ties between confirmations
+    // cannot affect which confirmation compute_coverage selects.
+    for (source, expected_state) in [
+        ("intake_complete", "today_covered"),
+        ("target_period", "trusted"),
+    ] {
+        let (state, _) = setup().await;
+        let app = build_router(state);
+        let response = app
+            .clone()
+            .oneshot(auth_req(Method::GET, "/api/coverage"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let initial: serde_json::Value =
+            serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+        let revision = initial["schedule_revision"].as_i64().unwrap();
+
+        // Cover the full current day in every server timezone, even if midnight
+        // passes while the HTTP requests run. This is a normal confirmation,
+        // not a direct write to storage or a call to a retired evaluation route.
+        let now = jiff::Timestamp::now().as_second();
+        let start_at = jiff::Timestamp::from_second(now - 2 * 86400).unwrap();
+        let end_at = jiff::Timestamp::from_second(now + 2 * 86400).unwrap();
+        let response = app
+            .clone()
+            .oneshot(auth_req_body(
+                Method::POST,
+                "/api/coverage/confirmations",
+                json!({
+                    "start_at": start_at.to_string(),
+                    "end_at": end_at.to_string(),
+                    "timezone": "UTC",
+                    "source": source,
+                    "schedule_revision": revision,
+                    "calendar_health": "ok"
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let confirmation: serde_json::Value =
+            serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(auth_req(Method::GET, "/api/coverage"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let coverage: serde_json::Value =
+            serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+        assert_eq!(coverage["state"], expected_state, "source: {source}");
+        assert_eq!(coverage["schedule_revision"], revision);
+        assert_eq!(coverage["confirmations"].as_array().unwrap().len(), 1);
+        assert_eq!(coverage["confirmations"][0]["id"], confirmation["id"]);
+        assert_eq!(coverage["unsettled_intervals"], json!([]));
+    }
+}
+
+// Exercise trust through HTTP and real persistence. These fixtures deliberately
+// do not call compute_coverage or write the expected trust state into storage.
+async fn read_coverage(app: &axum::Router) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(auth_req(Method::GET, "/api/coverage"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_str(&body_str(response.into_body()).await).unwrap()
+}
+
+async fn confirmed_plan() -> axum::Router {
+    let (state, _) = setup().await;
+    let app = build_router(state);
+    let revision = read_coverage(&app).await["schedule_revision"]
+        .as_i64()
+        .unwrap();
+    let now = jiff::Timestamp::now();
+    let response = app.clone().oneshot(auth_req_body(Method::POST, "/api/coverage/confirmations", json!({
+        "start_at": jiff::Timestamp::from_second(now.as_second() - 2 * 86400).unwrap().to_string(),
+        "end_at": jiff::Timestamp::from_second(now.as_second() + 2 * 86400).unwrap().to_string(),
+        "timezone": "UTC", "source": "target_period", "schedule_revision": revision,
+        "calendar_health": "ok"
+    }))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(read_coverage(&app).await["state"], "trusted");
+    app
+}
+
+#[tokio::test]
+async fn changing_the_schedule_invalidates_its_previous_confirmation() {
+    let app = confirmed_plan().await;
+    let before = read_coverage(&app).await;
+    let now = jiff::Timestamp::now().as_second();
+    let response = app
+        .clone()
+        .oneshot(auth_req_body(
+            Method::POST,
+            "/api/tasks",
+            json!({
+                "title": "A changed plan", "avg_minutes": 60,
+                "end_at": jiff::Timestamp::from_second(now + 86400).unwrap().to_string()
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let task: serde_json::Value =
+        serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+    let response = app
+        .clone()
+        .oneshot(auth_req_body(
+            Method::POST,
+            "/api/schedule/replace",
+            json!({
+                "entries": [{
+                    "task_id": task["id"],
+                    "start_at": jiff::Timestamp::from_second(now + 3600).unwrap().to_string(),
+                    "end_at": jiff::Timestamp::from_second(now + 7200).unwrap().to_string()
+                }]
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let after = read_coverage(&app).await;
+    assert_eq!(after["state"], "stale");
+    assert!(
+        after["schedule_revision"].as_i64().unwrap()
+            > before["schedule_revision"].as_i64().unwrap()
+    );
+    // The old confirmation is retained, but cannot confer trust on a new plan.
+    assert_eq!(after["confirmations"], before["confirmations"]);
+    let response = app
+        .oneshot(auth_req(Method::GET, "/api/schedule/revision"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let revision: serde_json::Value =
+        serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+    assert_eq!(revision["revision"], after["schedule_revision"]);
+}
+
+#[tokio::test]
+async fn an_unsettled_current_interval_overrides_a_trusted_plan() {
+    let app = confirmed_plan().await;
+    let now = jiff::Timestamp::now().as_second();
+    let response = app
+        .clone()
+        .oneshot(auth_req_body(
+            Method::POST,
+            "/api/coverage/unsettled-intervals",
+            json!({
+                "start_at": jiff::Timestamp::from_second(now - 3600).unwrap().to_string(),
+                "end_at": jiff::Timestamp::from_second(now + 3600).unwrap().to_string(),
+                "classification": "unclassified", "source": "user"
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let interval: serde_json::Value =
+        serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+    let coverage = read_coverage(&app).await;
+    assert_eq!(coverage["state"], "stale");
+    assert_eq!(coverage["unsettled_intervals"][0]["id"], interval["id"]);
+    // Re-reading is observational: GET must not silently settle the interval.
+    assert_eq!(read_coverage(&app).await, coverage);
+}
+
+#[tokio::test]
+async fn issued_token_grants_access_until_revoked() {
+    let (state, _) = setup().await;
+    let app = build_router(state);
+
+    let response = app
+        .clone()
+        .oneshot(auth_req_body(
+            Method::POST,
+            "/api/tokens",
+            json!({ "label": "test-device" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let issued: takusu_contracts::TokenCreateResponse =
+        serde_json::from_str(&body_str(response.into_body()).await).unwrap();
+
+    let list_response = app
+        .clone()
+        .oneshot(auth_req(Method::GET, "/api/tokens"))
+        .await
+        .unwrap();
+    assert_eq!(list_response.status(), StatusCode::OK);
+    let tokens: Vec<takusu_contracts::TokenRow> =
+        serde_json::from_str(&body_str(list_response.into_body()).await).unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].id, issued.id);
+    assert_eq!(tokens[0].label.as_deref(), Some("test-device"));
+
+    let list_tasks = || {
+        Request::builder()
+            .uri("/api/tasks")
+            .header("authorization", format!("Bearer {}", issued.token))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(list_tasks()).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    let revoke = auth_req(Method::DELETE, &format!("/api/tokens/{}", issued.id));
+    assert_eq!(
+        app.clone().oneshot(revoke).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.oneshot(list_tasks()).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
@@ -811,29 +1024,6 @@ async fn schedule_not_found_initially() {
 }
 
 #[tokio::test]
-async fn token_revoke() {
-    let (state, pool) = setup().await;
-
-    sqlx::query(
-        "INSERT INTO tokens (jti, scope, label, created_by) VALUES (?, 'read-write', 'to-revoke', 'root')",
-    )
-    .bind("tsk_test_revoke_token")
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let token_id: i64 = sqlx::query_scalar("SELECT id FROM tokens WHERE label = 'to-revoke'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-    let app = build_router(state);
-    let revoke_req = auth_req(Method::DELETE, &format!("/api/tokens/{token_id}"));
-    let res = app.oneshot(revoke_req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
-}
-
-#[tokio::test]
 async fn delete_nonexistent_task() {
     let (state, _) = setup().await;
     let app = build_router(state);
@@ -1067,40 +1257,6 @@ async fn task_complete_query_limits() {
 }
 
 #[tokio::test]
-async fn generate_excludes_in_progress() {
-    let (state, pool) = setup().await;
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task1', 'pending-task', '2026-06-05T18:00:00+09:00', 60, 0, '[]', 0, 0, 0.5, 'pending')"
-    ).execute(&pool).await.unwrap();
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task2', 'in-progress-task', '2026-06-05T18:00:00+09:00', 30, 0, '[]', 0, 0, 0.5, 'in_progress')"
-    ).execute(&pool).await.unwrap();
-
-    let app = build_router(state);
-
-    let gen_req = auth_req_body(
-        Method::POST,
-        "/api/schedule/generate",
-        json!({
-            "sleep": "disabled"
-        }),
-    );
-    let res = app.oneshot(gen_req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    let schedule: Vec<serde_json::Value> =
-        serde_json::from_str(body["schedule"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        schedule.len(),
-        1,
-        "should include pending but exclude in_progress tasks"
-    );
-    assert_eq!(schedule[0]["task_id"], "task1");
-}
-
-#[tokio::test]
 async fn generate_preserves_in_progress_schedule_entry() {
     let (state, pool) = setup().await;
 
@@ -1167,56 +1323,6 @@ async fn generate_preserves_in_progress_schedule_entry() {
     let preserved = schedule.iter().find(|e| e["task_id"] == "task-2").unwrap();
     assert_eq!(preserved["start_at"], task2_entry["start_at"]);
     assert_eq!(preserved["end_at"], task2_entry["end_at"]);
-}
-
-#[tokio::test]
-async fn generate_excludes_completed_and_skipped() {
-    let (state, pool) = setup().await;
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task1', 'pending-task', '2026-06-05T18:00:00+09:00', 60, 0, '[]', 0, 0, 0.5, 'pending')"
-    ).execute(&pool).await.unwrap();
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task2', 'completed-task', '2020-01-01T12:00:00Z', 30, 0, '[]', 0, 0, 0.5, 'completed')"
-    ).execute(&pool).await.unwrap();
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task3', 'skipped-task', '2026-06-05T18:00:00+09:00', 30, 0, '[]', 0, 0, 0.5, 'skipped')"
-    ).execute(&pool).await.unwrap();
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('task4', 'in-progress-task', '2026-06-05T18:00:00+09:00', 30, 0, '[]', 0, 0, 0.5, 'in_progress')"
-    ).execute(&pool).await.unwrap();
-
-    let app = build_router(state);
-
-    let gen_req = auth_req_body(
-        Method::POST,
-        "/api/schedule/generate",
-        json!({
-            "sleep": "disabled"
-        }),
-    );
-    let res = app.oneshot(gen_req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    let schedule: Vec<serde_json::Value> =
-        serde_json::from_str(body["schedule"].as_str().unwrap()).unwrap();
-    let task_ids: Vec<&str> = schedule
-        .iter()
-        .map(|e| e["task_id"].as_str().unwrap())
-        .collect();
-    assert!(task_ids.contains(&"task1"), "should include pending task");
-    assert!(
-        !task_ids.contains(&"task2"),
-        "should exclude completed task"
-    );
-    assert!(!task_ids.contains(&"task3"), "should exclude skipped task");
-    assert!(
-        !task_ids.contains(&"task4"),
-        "should exclude in_progress task"
-    );
 }
 
 #[tokio::test]
@@ -1401,7 +1507,7 @@ async fn schedule_generate_with_custom_sleep() {
 }
 
 #[tokio::test]
-async fn move_entry_with_force_overrides_warnings() {
+async fn move_entry_requires_force_past_deadline_and_persists_only_accepted_moves() {
     let (state, pool) = setup().await;
 
     sqlx::query(
@@ -1419,91 +1525,56 @@ async fn move_entry_with_force_overrides_warnings() {
     .unwrap();
 
     let app = build_router(state);
-
-    let req = auth_req_body(
-        Method::PATCH,
-        "/api/schedule/entries/t-1",
-        json!({
-            "start_at": "2026-06-10T13:00:00Z",
-            "force": true
-        }),
-    );
-    let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    assert_eq!(body["task_id"], "t-1");
-    assert!(
-        body["warnings"]
-            .as_array()
+    let move_entry = |start_at, force| {
+        app.clone().oneshot(auth_req_body(
+            Method::PATCH,
+            "/api/schedule/entries/t-1",
+            json!({ "start_at": start_at, "force": force }),
+        ))
+    };
+    let read_schedule = || async {
+        let response = app
+            .clone()
+            .oneshot(auth_req(Method::GET, "/api/schedule"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_str::<takusu_contracts::ScheduleRow>(&body_str(response.into_body()).await)
             .unwrap()
-            .contains(&json!("deadline_violation"))
+    };
+
+    let within_deadline = move_entry("2026-06-10T11:00:00Z", false).await.unwrap();
+    assert_eq!(within_deadline.status(), StatusCode::OK);
+    let moved: takusu_contracts::MoveEntryResponse =
+        serde_json::from_str(&body_str(within_deadline.into_body()).await).unwrap();
+    assert!(moved.warnings.is_empty());
+
+    let saved = read_schedule().await;
+    let entries = saved.schedule.as_inner();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].task_id, "t-1");
+    assert_eq!(entries[0].start_at, "2026-06-10T11:00:00Z".parse().unwrap());
+    assert_eq!(entries[0].end_at, "2026-06-10T12:00:00Z".parse().unwrap());
+
+    let after_deadline = "2026-06-10T13:00:00Z";
+    let rejected = move_entry(after_deadline, false).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::to_value(read_schedule().await.schedule.as_inner()).unwrap(),
+        serde_json::to_value(entries).unwrap()
     );
-}
 
-#[tokio::test]
-async fn move_entry_without_force_rejects_violations() {
-    let (state, pool) = setup().await;
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('t-1', 'Task1', '2026-06-10T12:00:00Z', 60, 0, '[]', 0, 0, 0.5, 'scheduled')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    sqlx::query(
-        "INSERT INTO schedules (id, schedule, created_at, updated_at) VALUES ('active', '[{\"task_id\":\"t-1\",\"start_at\":\"2026-06-10T10:00:00Z\",\"end_at\":\"2026-06-10T11:00:00Z\"}]', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let app = build_router(state);
-
-    let req = auth_req_body(
-        Method::PATCH,
-        "/api/schedule/entries/t-1",
-        json!({
-            "start_at": "2026-06-10T13:00:00Z",
-            "force": false
-        }),
-    );
-    let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::CONFLICT);
-}
-
-#[tokio::test]
-async fn move_entry_no_violation_succeeds() {
-    let (state, pool) = setup().await;
-
-    sqlx::query(
-        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES ('t-1', 'Task1', '2026-06-10T14:00:00Z', 60, 0, '[]', 0, 0, 0.5, 'scheduled')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    sqlx::query(
-        "INSERT INTO schedules (id, schedule, created_at, updated_at) VALUES ('active', '[{\"task_id\":\"t-1\",\"start_at\":\"2026-06-10T10:00:00Z\",\"end_at\":\"2026-06-10T11:00:00Z\"}]', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let app = build_router(state);
-
-    let req = auth_req_body(
-        Method::PATCH,
-        "/api/schedule/entries/t-1",
-        json!({
-            "start_at": "2026-06-10T12:00:00Z",
-            "force": false
-        }),
-    );
-    let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
-    assert_eq!(body["task_id"], "t-1");
+    let forced = move_entry(after_deadline, true).await.unwrap();
+    assert_eq!(forced.status(), StatusCode::OK);
+    let moved: takusu_contracts::MoveEntryResponse =
+        serde_json::from_str(&body_str(forced.into_body()).await).unwrap();
+    assert_eq!(moved.warnings, ["deadline_violation"]);
+    let saved = read_schedule().await;
+    let entries = saved.schedule.as_inner();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].task_id, "t-1");
+    assert_eq!(entries[0].start_at, after_deadline.parse().unwrap());
+    assert_eq!(entries[0].end_at, "2026-06-10T14:00:00Z".parse().unwrap());
 }
 
 #[tokio::test]
@@ -1665,6 +1736,14 @@ async fn generate_schedule_excludes_completed_in_progress_skipped() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO tasks (id, title, end_at, avg_minutes, sigma_minutes, depends, parallelizable, allows_parallel, abandonability, status) VALUES
+         ('i1', 'In progress', '2026-06-10T18:00:00Z', 30, 0, '[]', 0, 0, 0.5, 'in_progress'),
+         ('k1', 'Skipped', '2026-06-10T18:00:00Z', 30, 0, '[]', 0, 0, 0.5, 'skipped')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let app = build_router(state);
 
@@ -1680,13 +1759,12 @@ async fn generate_schedule_excludes_completed_in_progress_skipped() {
     let body: serde_json::Value = serde_json::from_str(&body_str(res.into_body()).await).unwrap();
     let schedule: Vec<serde_json::Value> =
         serde_json::from_str(body["schedule"].as_str().unwrap()).unwrap();
-    let task_ids: Vec<&str> = schedule
+    let mut task_ids: Vec<&str> = schedule
         .iter()
         .map(|e| e["task_id"].as_str().unwrap())
         .collect();
-    assert!(task_ids.contains(&"p1"));
-    assert!(task_ids.contains(&"s1"));
-    assert!(!task_ids.contains(&"c1"));
+    task_ids.sort_unstable();
+    assert_eq!(task_ids, ["p1", "s1"]);
 }
 
 #[tokio::test]

@@ -6,20 +6,17 @@
 //! idempotency, work-session cleanup, estimate recomputation, etc.) lives here
 //! so that handler modules stay as thin parse → validate → serialize wrappers.
 
-use std::collections::HashMap;
-
 use takusu_contracts::storage::StorageResult;
 use takusu_contracts::{
-    CoverageConfirmationRow, EstimatorBand, EstimatorResult, EstimatorStateRow,
-    EvaluationEstimator, EvaluationTaskProgress, HabitRow, HabitStepRow, MemoryKindCounts,
-    MemoryRow, ScheduleRow, SettingsRow, SettleResponse, SkillRow, StorageError, TaskRow,
-    UnsettledIntervalRow, WorkSessionRow,
+    CoverageConfirmationRow, EstimatorBand, EstimatorResult, EstimatorStateRow, HabitRow,
+    HabitStepRow, MemoryKindCounts, MemoryRow, ScheduleRow, SettingsRow, SettleResponse, SkillRow,
+    StorageError, TaskRow, UnsettledIntervalRow,
 };
 use takusu_types::estimator::{
     DurationDistribution, InterventionBand, effective_distribution, next_crossing_time,
     progress_posterior, survival_probability,
 };
-use takusu_types::{Quantity, TaskStatus, Timestamp, parse_timezone};
+use takusu_types::{Quantity, Timestamp, parse_timezone};
 use wasm_bindgen::JsValue;
 use worker::D1Database;
 
@@ -47,29 +44,14 @@ pub(super) const WORK_SESSION_COLS: &str = "id, task_id, title, note, quantity_t
 pub(super) const PROGRESS_EVENT_COLS: &str =
     "id, work_session_id, task_id, at, quantity_done, delta_quantity, active_minutes, note";
 
-// ── Snapshot selects used by get_evaluation_inputs / get_coverage_evaluation ──
+// ── Snapshot selects for coverage and ordinary storage reads ──────────────
 
-pub(super) const SETTINGS_SELECT: &str = "SELECT id, tz, sleep_start, sleep_end, comfortable_minutes, maximum_minutes, solver, time_budget_ms, seed, warm_start, plan_length_days, device_priority, created_at, updated_at FROM settings WHERE id = 'active'";
+pub(super) const SETTINGS_SELECT: &str = "SELECT id, tz, sleep_start, sleep_end, comfortable_minutes, maximum_minutes, solver, time_budget_ms, seed, warm_start, plan_length_days, created_at, updated_at FROM settings WHERE id = 'active'";
 pub(super) const SCHEDULE_SELECT: &str = "SELECT id, created_at, updated_at, schedule, horizon_task_ids FROM schedules WHERE id = 'active'";
 pub(super) const SCHEDULE_REVISION_SELECT: &str =
     "SELECT revision FROM schedule_revisions WHERE id = 'active'";
-pub(super) const EVENT_LEDGER_SELECT_ORDERED: &str = "SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger ORDER BY created_at, id";
 pub(super) const COVERAGE_CONFIRMATIONS_SELECT: &str = "SELECT id, start_at, end_at, timezone, source, schedule_revision, calendar_health, created_at, settled_at, operation_id FROM coverage_confirmations ORDER BY created_at DESC";
 pub(super) const UNSETTLED_INTERVALS_SELECT: &str = "SELECT id, start_at, end_at, classification, source, created_at, settled_at, operation_id FROM unsettled_intervals WHERE settled_at IS NULL ORDER BY start_at";
-pub(super) const ALL_ESTIMATOR_STATE_SELECT: &str = "SELECT task_id, revision, mean_minutes, sigma_minutes, source, updated_at, band, next_crossing_time FROM estimator_state WHERE task_id IN (SELECT id FROM tasks WHERE status = 'in_progress')";
-pub(super) const ALL_ESTIMATOR_PRIORS_SELECT: &str =
-    "SELECT kind, mean_minutes, sigma_minutes FROM estimator_task_priors";
-
-pub(super) fn all_work_sessions_sql() -> String {
-    format!(
-        "SELECT {WORK_SESSION_COLS} FROM work_sessions WHERE task_id IN (SELECT id FROM tasks WHERE status = 'in_progress')"
-    )
-}
-
-pub(super) fn evaluation_tasks_sql() -> String {
-    format!("{} ORDER BY created_at DESC", select_tasks())
-}
-
 pub(super) fn select_tasks() -> String {
     format!("SELECT {TASK_COLS} FROM {TASK_FROM}")
 }
@@ -175,12 +157,10 @@ pub(super) struct MemoryCountRow {
 const D1_BOOL_FIELDS: &[&str] = &[
     "active",
     "allows_parallel",
-    "audio_service_running",
     "built_in",
     "enabled",
     "fixed",
     "parallelizable",
-    "private_output_route",
     "user_edited",
     "warm_start",
 ];
@@ -599,25 +579,6 @@ pub(super) async fn load_task_kind_prior(
     Ok(row.map(|(mu, sigma)| DurationDistribution::new(mu, sigma)))
 }
 
-/// Row returned from `estimator_task_priors`.
-#[derive(serde::Deserialize)]
-pub(super) struct PriorRow {
-    pub(super) kind: String,
-    pub(super) mean_minutes: f64,
-    pub(super) sigma_minutes: f64,
-}
-
-pub(super) fn prior_map_from_rows(rows: Vec<PriorRow>) -> HashMap<String, DurationDistribution> {
-    let mut map = HashMap::with_capacity(rows.len());
-    for row in rows {
-        map.insert(
-            row.kind,
-            DurationDistribution::new(row.mean_minutes, row.sigma_minutes),
-        );
-    }
-    map
-}
-
 pub(super) async fn estimator_state(
     database: &D1Database,
     task: &TaskRow,
@@ -660,78 +621,6 @@ pub(super) async fn estimator_state(
         band: None,
         next_crossing_time: None,
     })
-}
-
-/// Build the per-task progress view from rows already fetched in a snapshot.
-pub(super) fn build_evaluation_progress(
-    tasks: &[TaskRow],
-    sessions: Vec<WorkSessionRow>,
-    states: Vec<EstimatorStateRow>,
-    priors: &HashMap<String, DurationDistribution>,
-) -> Vec<EvaluationTaskProgress> {
-    let in_progress: Vec<&TaskRow> = tasks
-        .iter()
-        .filter(|t| t.status == TaskStatus::InProgress)
-        .collect();
-    if in_progress.is_empty() {
-        return Vec::new();
-    }
-
-    let mut active_minutes_by_task: HashMap<String, i64> = HashMap::new();
-    for session in sessions {
-        if let Some(task_id) = session.task_id.as_ref() {
-            *active_minutes_by_task.entry(task_id.clone()).or_default() +=
-                session_minutes(&session);
-        }
-    }
-
-    let mut state_by_task: HashMap<String, EstimatorStateRow> = HashMap::new();
-    for state in states {
-        state_by_task.insert(state.task_id.clone(), state);
-    }
-
-    let mut result = Vec::with_capacity(in_progress.len());
-    for task in in_progress {
-        let total_active_minutes = active_minutes_by_task.get(&task.id).copied().unwrap_or(0);
-
-        let estimator = if task.fixed {
-            None
-        } else if let Some(state) = state_by_task.get(&task.id) {
-            Some(EvaluationEstimator {
-                revision: state.revision,
-                mean_minutes: state.mean_minutes,
-                sigma_minutes: state.sigma_minutes,
-                band: state.band,
-                next_crossing_time: state.next_crossing_time,
-            })
-        } else {
-            let task_kind_prior = if task.sigma_minutes > 0 {
-                None
-            } else {
-                let kind = task.habit_id.as_deref().unwrap_or("default");
-                priors.get(kind).copied()
-            };
-            let distribution = effective_distribution(
-                task.avg_minutes as f64,
-                task.sigma_minutes as f64,
-                task_kind_prior,
-            );
-            Some(EvaluationEstimator {
-                revision: 0,
-                mean_minutes: distribution.mu,
-                sigma_minutes: distribution.sigma,
-                band: None,
-                next_crossing_time: None,
-            })
-        };
-
-        result.push(EvaluationTaskProgress {
-            task_id: task.id.clone(),
-            total_active_minutes,
-            estimator,
-        });
-    }
-    result
 }
 
 pub(super) async fn estimator_observation(

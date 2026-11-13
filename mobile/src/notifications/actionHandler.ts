@@ -80,7 +80,6 @@ export async function handleActionButtonResponse(
   const checkIn = parseCheckIn(data);
   const notificationTaskId =
     typeof data?.taskId === 'string' ? data.taskId : undefined;
-  const eventId = typeof data?.eventId === 'string' ? data.eventId : undefined;
 
   // Handle START / RESCHEDULE actions from the start-time check-in card (WI-4)
   if (actionId === ACTION_START || actionId === ACTION_RESCHEDULE) {
@@ -120,13 +119,17 @@ export async function handleActionButtonResponse(
 
     const capabilityAction = findActionByCategoryId(checkIn, actionId);
     if (!capabilityAction?.capability || !agentClient) return true;
+    // A notification must not execute another task's action, even when its
+    // embedded capability is individually valid. The server still authorizes it.
+    if (
+      capabilityAction.capability.task_id !== notificationTaskId ||
+      capabilityAction.capability.action !== 'start'
+    )
+      return true;
 
     haptic.medium();
     try {
       await agentClient.executeAuthorizeAction(capabilityAction.capability);
-      if (eventId) {
-        await agentClient.updatePlannerEventState(eventId, 'resolved');
-      }
       await dismissTaskNotifications(notificationTaskId);
       await cancelScheduledStartNotifications(notificationTaskId);
       if (inProgressNotifications && actionId === ACTION_START) {
@@ -160,11 +163,13 @@ export async function handleActionButtonResponse(
         await client.updateTask(taskId, { status: newStatus });
       }
       await Promise.all([
-        postResultNotification(taskId, taskTitle, newStatus, color),
         dismissInProgressNotification(taskId),
         dismissTaskNotifications(taskId),
         cancelScheduledTaskNotifications(taskId),
       ]);
+      // Posting while dismissing the task's old cards can delete this result
+      // too. Only publish success once stale reminders have been removed.
+      await postResultNotification(taskId, taskTitle, newStatus, color);
     } catch (err) {
       logActionError(actionId, taskId, err);
     }

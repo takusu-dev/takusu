@@ -6,11 +6,6 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "takusu-agent"
-path = "src/bin/agent.rs"
-required-features = ["audio-device"]
-
-[[bin]]
 name = "generate-openapi"
 path = "src/bin/generate-openapi.rs"
 required-features = ["openapi"]
@@ -29,7 +24,6 @@ async-trait = { workspace = true }
 indexmap = { version = "2" }
 axum = "0.8"
 bytes = "1"
-clap = { version = "4", features = ["derive"] }
 config = "0.15"
 futures-util = "0.3"
 inventory = { workspace = true }

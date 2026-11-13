@@ -13,7 +13,5 @@
 
 - Speaker embedding and verification lives in `takusu-audio/src/speaker.rs`
   using Sherpa-ONNX.
-- `takusu-audio-cli` (binary `takusu-audio`) is an experimental/test CLI for
-  audio recording, STT, and denoising. It is not intended for production use.
 - `takusu-cli` (`takusu speaker ...`) is the normal user-facing CLI for
   voiceprint enrollment, verification, deletion, and listing.

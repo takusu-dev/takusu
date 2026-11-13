@@ -13,7 +13,7 @@ pub struct AppState {
     /// lets runtime worker credential updates succeed when the current worker
     /// is unreachable or the token is intended for a new worker.
     pub root_token: Arc<RwLock<Arc<str>>>,
-    /// In-process agent state shared with the desktop resident daemon.
+    /// In-process agent state shared with the conversation clients.
     pub agent: Arc<AgentApiState>,
 }
 

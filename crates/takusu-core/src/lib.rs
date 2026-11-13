@@ -576,7 +576,10 @@ mod tests {
     }
     #[test]
     fn plan_partial_keeps_pinned() {
-        let mut p = Planner::default();
+        let mut p = Planner {
+            seed: Some(42),
+            ..Planner::default()
+        };
         let a = p
             .add(Task {
                 id: 0,
@@ -604,23 +607,26 @@ mod tests {
             })
             .unwrap();
 
-        let pinned = vec![TaskPlacement::new(Point(0), Point(3), a)];
+        let pinned = [TaskPlacement::new(Point(10), Point(13), a)];
         let plan = p.plan_partial(&pinned);
 
         let pinned_start = plan.task_start(a).unwrap();
         let pinned_end = plan.task_end(a).unwrap();
         assert_eq!(
             pinned_start,
-            Point(0),
+            Point(10),
             "pinned task start should be unchanged"
         );
-        assert_eq!(pinned_end, Point(3), "pinned task end should be unchanged");
+        assert_eq!(pinned_end, Point(13), "pinned task end should be unchanged");
         assert_eq!(plan.schedules.len(), 2, "all tasks should be scheduled");
     }
 
     #[test]
     fn plan_partial_no_pinned_equals_plan() {
-        let mut p = Planner::default();
+        let mut p = Planner {
+            seed: Some(42),
+            ..Planner::default()
+        };
         p.add(Task {
             id: 0,
             start: Some(Point(0)),
@@ -636,11 +642,7 @@ mod tests {
 
         let plan_full = p.plan();
         let plan_partial = p.plan_partial(&[]);
-        assert_eq!(
-            plan_partial.schedules.len(),
-            plan_full.schedules.len(),
-            "plan_partial with no pinned should schedule all tasks"
-        );
+        assert_eq!(plan_partial, plan_full);
     }
 
     #[test]

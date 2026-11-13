@@ -7,6 +7,12 @@ use crate::error::HttpError;
 use crate::handlers::common::operation_id;
 use crate::state::AppState;
 
+pub async fn get_coverage(
+    State(state): State<AppState>,
+) -> Result<Json<takusu_contracts::CoverageEvaluation>, HttpError> {
+    Ok(Json(state.app.get_coverage_evaluation().await?))
+}
+
 pub async fn create_coverage_confirmation(
     State(state): State<AppState>,
     headers: HeaderMap,

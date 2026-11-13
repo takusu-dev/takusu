@@ -12,13 +12,16 @@ import { rescheduleNotifications } from '@/src/notifications/scheduler';
 import type { ScheduleData } from '@/src/notifications/scheduler';
 import type { TaskRow, ScheduleEntry } from '@/src/api/types';
 import type { NotificationSettings } from '@/src/notifications/settings';
+import type { AgentClient } from '@/src/api/agentClient';
 import { COLORS, DARK_COLORS } from '@/src/theme';
 
 const scheduled: Array<Record<string, unknown>> = [];
 const asyncStorageGetItem = AsyncStorage.getItem as jest.Mock;
 
 jest.mock('expo-notifications', () => ({
-  cancelAllScheduledNotificationsAsync: jest.fn().mockResolvedValue(undefined),
+  cancelAllScheduledNotificationsAsync: jest.fn(async () => {
+    scheduled.length = 0;
+  }),
   scheduleNotificationAsync: jest.fn(async (request) => {
     scheduled.push(request as Record<string, unknown>);
     return 'notification-id';
@@ -32,6 +35,7 @@ describe('rescheduleNotifications', () => {
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date('2026-07-23T10:00:00Z').getTime() });
     scheduled.length = 0;
+    jest.clearAllMocks();
     asyncStorageGetItem.mockReset();
     asyncStorageGetItem.mockResolvedValue(null);
     jest.spyOn(Appearance, 'getColorScheme').mockReturnValue(null);
@@ -78,6 +82,141 @@ describe('rescheduleNotifications', () => {
     inProgress: true,
     endTime: false,
   };
+
+  it('removes existing reminders when disabled instead of just skipping new ones', async () => {
+    const data = {
+      tasks: [],
+      schedule: [],
+      settings: { ...settings, morningBriefing: true },
+    };
+    await rescheduleNotifications(data);
+    expect(scheduled).toHaveLength(1);
+    await rescheduleNotifications({
+      ...data,
+      settings: { ...data.settings, enabled: false },
+    });
+    expect(scheduled).toHaveLength(0);
+  });
+
+  it('keeps task reminders and end-time alerts usable when the capability service is offline', async () => {
+    const agentClient = {
+      getStartTimeNotifications: async () => {
+        throw new Error('offline');
+      },
+    } as unknown as AgentClient;
+    const tasks: TaskRow[] = [
+      {
+        ...baseTask,
+        id: 'upcoming',
+        title: '設計',
+        status: 'scheduled',
+        start_at: '2026-07-23T11:00:00Z',
+        end_at: '2026-07-23T12:00:00Z',
+        created_at: '2026-07-22T00:00:00Z',
+        updated_at: '2026-07-22T00:00:00Z',
+      },
+      {
+        ...baseTask,
+        id: 'working',
+        title: '実装',
+        status: 'in_progress',
+        start_at: '2026-07-23T09:00:00Z',
+        end_at: '2026-07-23T10:30:00Z',
+        created_at: '2026-07-22T00:00:00Z',
+        updated_at: '2026-07-22T00:00:00Z',
+      },
+    ];
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await rescheduleNotifications({
+      tasks,
+      schedule: tasks.map((t) => ({
+        task_id: t.id,
+        start_at: t.start_at!,
+        end_at: t.end_at,
+      })),
+      settings: { ...settings, endTime: true },
+      agentClient,
+    });
+    const reminders = scheduled
+      .map((r: any) => ({
+        task: r.content.data.taskId,
+        at: r.trigger.date.toISOString(),
+      }))
+      .sort((a, b) => a.at.localeCompare(b.at));
+    expect(reminders).toEqual([
+      { task: 'working', at: '2026-07-23T10:30:00.000Z' },
+      { task: 'upcoming', at: '2026-07-23T10:55:00.000Z' },
+      { task: 'upcoming', at: '2026-07-23T11:00:00.000Z' },
+    ]);
+    warn.mockRestore();
+  });
+
+  it('preserves server capabilities and never queues already elapsed or out-of-window starts', async () => {
+    const capability = {
+      id: 'cap-1',
+      task_id: 'next',
+      action: 'start',
+      device_id: 'mobile',
+      expires_at: '2026-07-23T11:00:00Z',
+      input_path: 'notification_capability',
+      one_shot: true,
+    };
+    const card = {
+      type: 'check_in',
+      question: '開始?',
+      act: {
+        title: '開始',
+        actions: [
+          { id: 'start', label: 'Start', kind: 'immediate', capability },
+        ],
+      },
+      shift: {
+        title: '変更',
+        actions: [{ id: 'panel', label: 'Adjust', kind: 'panel' }],
+      },
+    };
+    const agentClient = {
+      getStartTimeNotifications: async () => [
+        {
+          task_id: 'elapsed',
+          title: '過去',
+          body: '開始',
+          scheduled_at: '2026-07-23T09:00:00Z',
+          check_in: card,
+        },
+        {
+          task_id: 'next',
+          title: '次',
+          body: '開始',
+          scheduled_at: '2026-07-23T10:03:00Z',
+          check_in: card,
+        },
+        {
+          task_id: 'too-far',
+          title: '数日後',
+          body: '開始',
+          scheduled_at: '2026-07-25T10:00:00Z',
+          check_in: card,
+        },
+      ],
+    } as unknown as AgentClient;
+    await rescheduleNotifications({
+      tasks: [],
+      schedule: [],
+      settings,
+      agentClient,
+    });
+    expect(scheduled).toHaveLength(1);
+    const reminder = scheduled[0] as any;
+    expect(reminder.content.data).toEqual({
+      taskId: 'next',
+      scheduledAt: '2026-07-23T10:03:00Z',
+      check_in: card,
+    });
+    expect(reminder.trigger.date.toISOString()).toBe(
+      '2026-07-23T10:03:00.000Z',
+    );
+  });
 
   it('does not schedule pre-start/start notifications for pending tasks', async () => {
     const startAt = '2026-07-24T09:00:00Z';

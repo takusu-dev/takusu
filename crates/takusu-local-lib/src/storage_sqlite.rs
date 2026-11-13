@@ -4,24 +4,22 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
 use takusu_contracts::{
     AttachWorkSession, CommentRow, ConvertWorkSession, CoverageConfirmationRow, CoverageEvaluation,
-    CoverageState, CreateCoverageConfirmation, CreateDevice, CreateHabit, CreateHabitScheduledSpan,
-    CreateMemory, CreateSkill, CreateTask, CreateUnsettledInterval, DeviceRow, EstimatorStateRow,
-    EvaluationInputs, EventDeliveryState, EventLedgerInsert, EventLedgerRow, GoogleCalEventRow,
+    CoverageState, CreateCoverageConfirmation, CreateHabit, CreateHabitScheduledSpan, CreateMemory,
+    CreateSkill, CreateTask, CreateUnsettledInterval, EstimatorStateRow, GoogleCalEventRow,
     GoogleCalSettingsRow, HabitRow, HabitScheduledSpanRow, HabitStepEstimateInput, HabitStepInput,
     HabitStepRow, MemoryInjectionQuery, MemoryInjectionResult, MemoryKindCounts, MemoryQuery,
-    MemoryRow, MoveEntryResponse, RecordWorkSessionProgress, ResidentAuthority,
-    SaveScheduleRequest, ScheduleEntry, ScheduleRow, SettingsRow, SettleRequest, SettleResponse,
-    SimilarTaskQuery, SimilarTaskRow, SkillRow, SplitResult, SplitTask, StartWorkSession, Storage,
-    StorageError, TaskProgress, TaskQuery, TaskRow, TokenCreateResponse, TokenRow, UndoWorkSession,
-    UndoWorkSessionResult, UnsettledIntervalRow, UpdateDevice, UpdateGoogleCalSettings,
-    UpdateHabit, UpdateMemory, UpdateSettings, UpdateSkill, UpdateTask, WorkSessionProgressResult,
-    WorkSessionRow, storage::StorageResult,
+    MemoryRow, MoveEntryResponse, RecordWorkSessionProgress, SaveScheduleRequest, ScheduleEntry,
+    ScheduleRow, SettingsRow, SettleRequest, SettleResponse, SimilarTaskQuery, SimilarTaskRow,
+    SkillRow, SplitResult, SplitTask, StartWorkSession, Storage, StorageError, TaskProgress,
+    TaskQuery, TaskRow, TokenCreateResponse, TokenRow, UndoWorkSession, UndoWorkSessionResult,
+    UnsettledIntervalRow, UpdateGoogleCalSettings, UpdateHabit, UpdateMemory, UpdateSettings,
+    UpdateSkill, UpdateTask, WorkSessionProgressResult, WorkSessionRow, storage::StorageResult,
 };
 use takusu_search::search::{EvalContext, filter_tasks};
 use takusu_types::Minutes;
 use takusu_types::{
-    CommentAuthor, EnumLabel, JsonString, Quantity, TaskStatus, TaskStatusFilter, Timestamp,
-    WindowMode, parse_date_expression, parse_timezone,
+    CommentAuthor, EnumLabel, Quantity, TaskStatus, TaskStatusFilter, Timestamp, WindowMode,
+    parse_date_expression, parse_timezone,
 };
 use takusu_types::{DEFAULT_AUD, SCOPE_READ_WRITE};
 
@@ -73,9 +71,7 @@ const MIGRATION_032: &str = include_str!("../migrations/032_estimator_state.sql"
 const MIGRATION_032_BAND: &str = include_str!("../migrations/032_estimator_state_band.sql");
 const MIGRATION_033: &str = include_str!("../migrations/033_event_ledger.sql");
 const MIGRATION_034: &str = include_str!("../migrations/034_coverage.sql");
-const MIGRATION_035: &str = include_str!("../migrations/035_devices.sql");
-const MIGRATION_036: &str = include_str!("../migrations/036_devices.sql");
-const MIGRATION_037: &str = include_str!("../migrations/037_device_contact_suppress.sql");
+const MIGRATION_039: &str = include_str!("../migrations/039_remove_resident_agent.sql");
 const MIGRATION_038: &str = include_str!("../migrations/038_settle_operations.sql");
 
 mod work_session;
@@ -389,9 +385,17 @@ impl SqliteStorage {
             sqlx::raw_sql(MIGRATION_019).execute(&pool).await?;
         }
 
-        // Migration 020 creates a view that pre-computes per-task active work
-        // minutes from work_sessions (idempotent).
-        sqlx::raw_sql(MIGRATION_020).execute(&pool).await?;
+        // Migration 026 replaces task_work_sessions with work_sessions and
+        // recreates the active-minutes view. On later startups, never recreate
+        // the old view or run timestamp updates against its removed table.
+        let has_work_sessions: bool = sqlx::query_scalar(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='work_sessions'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if !has_work_sessions {
+            sqlx::raw_sql(MIGRATION_020).execute(&pool).await?;
+        }
 
         // Migration 021 changes the default solver from 'auto' to 'sa' for
         // existing rows (idempotent).
@@ -401,8 +405,18 @@ impl SqliteStorage {
         // for efficient split-task cleanup (idempotent).
         sqlx::raw_sql(MIGRATION_022).execute(&pool).await?;
 
-        // Migration 023 normalizes legacy timestamp strings to whole-second RFC 3339.
-        sqlx::raw_sql(MIGRATION_023).execute(&pool).await?;
+        // Migration 023 predates the work-session rename. Keep its normalization
+        // for all tables, but target the current session table after migration 026.
+        if has_work_sessions {
+            let timestamps = MIGRATION_023.replace("task_work_sessions", "work_sessions");
+            // Audited: both the SQL source and replacement are compile-time
+            // constants; no user-controlled SQL identifiers or values enter here.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(timestamps.as_str()))
+                .execute(&pool)
+                .await?;
+        } else {
+            sqlx::raw_sql(MIGRATION_023).execute(&pool).await?;
+        }
 
         // Migration 024 normalizes quantity_total == 0 to NULL (same as unset).
         sqlx::raw_sql(MIGRATION_024).execute(&pool).await?;
@@ -448,12 +462,7 @@ impl SqliteStorage {
         }
 
         // Migration 026: work sessions become top-level entities with optional
-        // task attachments. Guarded by the presence of the new work_sessions table.
-        let has_work_sessions: bool = sqlx::query_scalar(
-            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='work_sessions'",
-        )
-        .fetch_one(&pool)
-        .await?;
+        // task attachments. Guarded by the table check above migration 020.
         if !has_work_sessions {
             sqlx::raw_sql(MIGRATION_026).execute(&pool).await?;
         }
@@ -534,38 +543,18 @@ impl SqliteStorage {
         sqlx::raw_sql(MIGRATION_033).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_034).execute(&pool).await?;
 
-        // Migration 035: add device_priority to settings. Guarded by the
-        // column itself because ALTER TABLE ADD COLUMN is not idempotent.
-        let has_device_priority: bool = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM pragma_table_info('settings') WHERE name = 'device_priority'",
+        // Retired resident metadata is deliberately discarded. Do not recreate
+        // its tables on startup; ordinary planner and work history remain intact.
+        sqlx::raw_sql(MIGRATION_039).execute(&pool).await?;
+        let has_device_priority: bool = sqlx::query_scalar(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('settings') WHERE name = 'device_priority'",
         )
         .fetch_one(&pool)
-        .await?
-            > 0;
-        if !has_device_priority {
-            sqlx::raw_sql(MIGRATION_035).execute(&pool).await?;
-        }
-
-        // Migration 036: device registry table. Guarded by the devices table.
-        let has_devices: bool = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='devices'",
-        )
-        .fetch_one(&pool)
-        .await?
-            > 0;
-        if !has_devices {
-            sqlx::raw_sql(MIGRATION_036).execute(&pool).await?;
-        }
-
-        // Migration 037: contact_suppress_until column. Guarded by the column.
-        let has_contact_suppress: bool = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM pragma_table_info('devices') WHERE name = 'contact_suppress_until'",
-        )
-        .fetch_one(&pool)
-        .await?
-            > 0;
-        if !has_contact_suppress {
-            sqlx::raw_sql(MIGRATION_037).execute(&pool).await?;
+        .await?;
+        if has_device_priority {
+            sqlx::query("ALTER TABLE settings DROP COLUMN device_priority")
+                .execute(&pool)
+                .await?;
         }
 
         // Migration 038: idempotency receipts for settlement operations.
@@ -599,38 +588,6 @@ fn extract_db_path(db_url: &str) -> Option<String> {
 
 pub(crate) fn map_err(e: sqlx::Error) -> StorageError {
     StorageError::Internal(e.to_string())
-}
-
-const EVENT_LEDGER_SELECT_ORDERED: &str = "SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger ORDER BY created_at, id";
-const EVENT_LEDGER_SELECT_BY_ID: &str = "SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger WHERE id = ?";
-
-fn valid_event_transition(from: EventDeliveryState, to: EventDeliveryState) -> bool {
-    from == to
-        || matches!(
-            (from, to),
-            (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::Delivered
-            ) | (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::Ignored
-            ) | (
-                EventDeliveryState::PendingDelivery,
-                EventDeliveryState::DeferredQuietHours
-            ) | (
-                EventDeliveryState::DeferredQuietHours,
-                EventDeliveryState::Delivered
-            ) | (
-                EventDeliveryState::Delivered,
-                EventDeliveryState::Acknowledged
-            ) | (EventDeliveryState::Delivered, EventDeliveryState::Ignored)
-                | (EventDeliveryState::Delivered, EventDeliveryState::Resolved)
-                | (
-                    EventDeliveryState::Acknowledged,
-                    EventDeliveryState::Resolved
-                )
-                | (EventDeliveryState::Ignored, EventDeliveryState::Resolved)
-        )
 }
 
 #[async_trait]
@@ -1653,13 +1610,8 @@ impl Storage for SqliteStorage {
         let seed = body.seed.or(existing.seed);
         let warm_start = body.warm_start.unwrap_or(existing.warm_start);
         let plan_length_days = body.plan_length_days.unwrap_or(existing.plan_length_days);
-        let device_priority = body
-            .device_priority
-            .as_ref()
-            .map(|list| JsonString::new(list.clone()))
-            .unwrap_or(existing.device_priority);
         sqlx::query(
-            "UPDATE settings SET tz = ?, sleep_start = ?, sleep_end = ?, comfortable_minutes = ?, maximum_minutes = ?, solver = ?, time_budget_ms = ?, seed = ?, warm_start = ?, plan_length_days = ?, device_priority = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'active'",
+            "UPDATE settings SET tz = ?, sleep_start = ?, sleep_end = ?, comfortable_minutes = ?, maximum_minutes = ?, solver = ?, time_budget_ms = ?, seed = ?, warm_start = ?, plan_length_days = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'active'",
         )
         .bind(&tz)
         .bind(sleep_start)
@@ -1671,7 +1623,6 @@ impl Storage for SqliteStorage {
         .bind(seed)
         .bind(warm_start)
         .bind(plan_length_days)
-        .bind(&device_priority)
         .execute(&self.pool)
         .await
         .map_err(map_err)?;
@@ -2350,174 +2301,6 @@ impl Storage for SqliteStorage {
             .map(|value| value.unwrap_or(0))
     }
 
-    async fn list_event_ledger(
-        &self,
-        device_id: Option<&str>,
-    ) -> StorageResult<Vec<EventLedgerRow>> {
-        match device_id {
-            Some(device_id) => sqlx::query_as::<_, EventLedgerRow>(
-                "SELECT id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at, delivered_at FROM event_ledger e WHERE NOT EXISTS (SELECT 1 FROM event_delivery_claims c WHERE c.event_id = e.id AND c.device_id = ? AND datetime(c.claimed_at) > datetime('now', '-10 minutes')) ORDER BY e.created_at, e.id"
-            )
-            .bind(device_id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_err),
-            None => sqlx::query_as::<_, EventLedgerRow>(EVENT_LEDGER_SELECT_ORDERED)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_err),
-        }
-    }
-
-    async fn insert_event_ledger(
-        &self,
-        event: &EventLedgerInsert,
-    ) -> StorageResult<EventLedgerRow> {
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-        sqlx::query(
-            "INSERT OR IGNORE INTO event_ledger (id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_delivery', ?)",
-        )
-        .bind(&event.id)
-        .bind(&event.kind)
-        .bind(&event.task_id)
-        .bind(&event.presentation)
-        .bind(&event.urgency)
-        .bind(event.schedule_revision)
-        .bind(event.distribution_revision)
-        .bind(&event.observation_kind)
-        .bind(takusu_types::now_rfc3339())
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-        let row = sqlx::query_as::<_, EventLedgerRow>(EVENT_LEDGER_SELECT_BY_ID)
-            .bind(&event.id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(map_err)?;
-        tx.commit().await.map_err(map_err)?;
-        Ok(row)
-    }
-
-    async fn commit_event_evaluation(
-        &self,
-        schedule_revision: i64,
-        events: &[EventLedgerInsert],
-    ) -> StorageResult<()> {
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-
-        let current: i64 =
-            sqlx::query_scalar("SELECT revision FROM schedule_revisions WHERE id = 'active'")
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(map_err)?
-                .unwrap_or(0);
-        if current != schedule_revision {
-            return Err(StorageError::Conflict("schedule revision changed".into()));
-        }
-
-        if events.is_empty() {
-            tx.commit().await.map_err(map_err)?;
-            return Ok(());
-        }
-
-        let now = takusu_types::now_rfc3339();
-        let mut sql = String::from(
-            "INSERT OR IGNORE INTO event_ledger (id, kind, task_id, presentation, urgency, schedule_revision, distribution_revision, observation_kind, delivery_state, created_at) VALUES ",
-        );
-        let values: Vec<&str> = (0..events.len())
-            .map(|_| "(?, ?, ?, ?, ?, ?, ?, ?, 'pending_delivery', ?)")
-            .collect();
-        sql.push_str(&values.join(", "));
-
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-        for event in events {
-            query = query
-                .bind(&event.id)
-                .bind(&event.kind)
-                .bind(&event.task_id)
-                .bind(&event.presentation)
-                .bind(&event.urgency)
-                .bind(event.schedule_revision)
-                .bind(event.distribution_revision)
-                .bind(&event.observation_kind)
-                .bind(&now);
-        }
-
-        query.execute(&mut *tx).await.map_err(map_err)?;
-        tx.commit().await.map_err(map_err)?;
-        Ok(())
-    }
-
-    async fn claim_event_delivery(&self, device_id: &str, event_id: &str) -> StorageResult<bool> {
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM event_ledger WHERE id = ?")
-            .bind(event_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(map_err)?;
-        if exists.is_none() {
-            return Err(StorageError::NotFound(format!(
-                "event {event_id} not found"
-            )));
-        }
-        let result = sqlx::query(
-            "INSERT INTO event_delivery_claims (event_id, device_id, claimed_at) VALUES (?, ?, ?) ON CONFLICT(event_id, device_id) DO UPDATE SET claimed_at = excluded.claimed_at WHERE datetime(event_delivery_claims.claimed_at) <= datetime('now', '-10 minutes')",
-        )
-        .bind(event_id)
-        .bind(device_id)
-        .bind(takusu_types::now_rfc3339())
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-        tx.commit().await.map_err(map_err)?;
-        Ok(result.rows_affected() == 1)
-    }
-
-    async fn update_event_delivery_state(
-        &self,
-        event_id: &str,
-        state: EventDeliveryState,
-    ) -> StorageResult<EventLedgerRow> {
-        let now = takusu_types::now_rfc3339();
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-        let current: EventLedgerRow =
-            sqlx::query_as::<_, EventLedgerRow>(EVENT_LEDGER_SELECT_BY_ID)
-                .bind(event_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(map_err)?
-                .ok_or_else(|| StorageError::NotFound(format!("event {event_id} not found")))?;
-        if !valid_event_transition(current.delivery_state, state) {
-            return Err(StorageError::Conflict(format!(
-                "cannot transition event {event_id} from {} to {state}",
-                current.delivery_state
-            )));
-        }
-        let updated = sqlx::query(
-            "UPDATE event_ledger SET delivery_state = ?, delivered_at = CASE WHEN ? = 'delivered' THEN COALESCE(delivered_at, ?) ELSE delivered_at END WHERE id = ? AND delivery_state = ?",
-        )
-        .bind(state.as_str())
-        .bind(state.as_str())
-        .bind(now)
-        .bind(event_id)
-        .bind(current.delivery_state.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-        if updated.rows_affected() == 0 {
-            return Err(StorageError::Conflict(format!(
-                "event {event_id} changed during delivery update"
-            )));
-        }
-        let updated = sqlx::query_as::<_, EventLedgerRow>(EVENT_LEDGER_SELECT_BY_ID)
-            .bind(event_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(map_err)?;
-        tx.commit().await.map_err(map_err)?;
-        Ok(updated)
-    }
-
     async fn split_task(
         &self,
         id: &str,
@@ -2695,57 +2478,6 @@ impl Storage for SqliteStorage {
             Some(Ok(response)) => Some(response),
             Some(Err(e)) => return Err(e),
             None => None,
-        })
-    }
-
-    async fn get_evaluation_inputs(&self) -> StorageResult<EvaluationInputs> {
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-
-        let schedule_revision: i64 =
-            sqlx::query_scalar("SELECT revision FROM schedule_revisions WHERE id = 'active'")
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(map_err)?
-                .unwrap_or(0);
-
-        let tasks: Vec<TaskRow> = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(SELECT_TASKS))
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(map_err)?;
-
-        let schedule_row: Option<ScheduleRow> =
-            sqlx::query_as::<_, ScheduleRow>("SELECT * FROM schedules WHERE id = 'active'")
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(map_err)?;
-        let schedule = schedule_row
-            .map(|row| row.schedule.as_inner().clone())
-            .unwrap_or_default();
-
-        let ledger: Vec<EventLedgerRow> =
-            sqlx::query_as::<_, EventLedgerRow>(EVENT_LEDGER_SELECT_ORDERED)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(map_err)?;
-
-        let in_progress: Vec<TaskRow> = tasks
-            .iter()
-            .filter(|t| t.status == TaskStatus::InProgress)
-            .cloned()
-            .collect();
-        let progress = work_session::batch_evaluation_progress(&mut tx, &in_progress).await?;
-
-        let coverage = self.get_coverage_evaluation_in_tx(&mut tx).await?;
-
-        tx.commit().await.map_err(map_err)?;
-
-        Ok(EvaluationInputs {
-            schedule_revision,
-            tasks,
-            schedule,
-            progress,
-            ledger,
-            coverage,
         })
     }
 
@@ -3008,162 +2740,6 @@ impl Storage for SqliteStorage {
         Self::record_progress_operation(&mut *tx, operation_id, request_hash, response).await?;
         tx.commit().await.map_err(map_err)?;
         Ok(())
-    }
-
-    // ── Multi-device arbitration (WI-11) ─────────────────────────────────
-
-    async fn register_device(&self, body: &CreateDevice) -> StorageResult<DeviceRow> {
-        let now = takusu_types::now_rfc3339();
-        let priority = body.priority.unwrap_or(match body.platform {
-            takusu_contracts::DevicePlatform::Desktop => 0,
-            takusu_contracts::DevicePlatform::Android => 1,
-        });
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-        let id = body.id.clone();
-        sqlx::query(
-            "INSERT INTO devices (id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, 0, 0, NULL, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, platform=excluded.platform, priority=excluded.priority, updated_at=excluded.updated_at",
-        )
-        .bind(&id)
-        .bind(&body.name)
-        .bind(body.platform.to_string())
-        .bind(priority)
-        .bind(&now)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-        let row: DeviceRow = sqlx::query_as::<_, DeviceRow>(
-            "SELECT id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at FROM devices WHERE id = ?",
-        )
-        .bind(&id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(map_err)?;
-        tx.commit().await.map_err(map_err)?;
-        Ok(row)
-    }
-
-    async fn get_device(&self, id: &str) -> StorageResult<DeviceRow> {
-        sqlx::query_as::<_, DeviceRow>(
-            "SELECT id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at FROM devices WHERE id = ?",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_err)?
-        .ok_or_else(|| StorageError::NotFound(format!("device {id} not found")))
-    }
-
-    async fn list_devices(&self) -> StorageResult<Vec<DeviceRow>> {
-        sqlx::query_as::<_, DeviceRow>(
-            "SELECT id, name, platform, priority, evaluator_heartbeat_until, evaluator_lease_until, next_eval_at, audio_service_running, private_output_route, contact_suppress_until, created_at, updated_at FROM devices ORDER BY priority, created_at",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_err)
-    }
-
-    async fn update_device(&self, id: &str, body: &UpdateDevice) -> StorageResult<DeviceRow> {
-        let existing = self.get_device(id).await?;
-        let name = body.name.clone().unwrap_or(existing.name);
-        let priority = body.priority.unwrap_or(existing.priority);
-        let audio_service_running = body
-            .audio_service_running
-            .unwrap_or(existing.audio_service_running);
-        let private_output_route = body
-            .private_output_route
-            .unwrap_or(existing.private_output_route);
-        let contact_suppress_until = body
-            .contact_suppress_until
-            .or(existing.contact_suppress_until);
-        let now = takusu_types::now_rfc3339();
-        sqlx::query(
-            "UPDATE devices SET name = ?, priority = ?, audio_service_running = ?, private_output_route = ?, contact_suppress_until = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&name)
-        .bind(priority)
-        .bind(audio_service_running)
-        .bind(private_output_route)
-        .bind(contact_suppress_until)
-        .bind(&now)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(map_err)?;
-        self.get_device(id).await
-    }
-
-    async fn delete_device(&self, id: &str) -> StorageResult<()> {
-        let result = sqlx::query("DELETE FROM devices WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_err)?;
-        if result.rows_affected() == 0 {
-            return Err(StorageError::NotFound(format!("device {id} not found")));
-        }
-        Ok(())
-    }
-
-    async fn refresh_evaluator_heartbeat(
-        &self,
-        device_id: &str,
-        until: Timestamp,
-    ) -> StorageResult<DeviceRow> {
-        let now = takusu_types::now_rfc3339();
-        sqlx::query(
-            "UPDATE devices SET evaluator_heartbeat_until = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(until)
-        .bind(&now)
-        .bind(device_id)
-        .execute(&self.pool)
-        .await
-        .map_err(map_err)?;
-        self.get_device(device_id).await
-    }
-
-    async fn refresh_evaluator_lease(
-        &self,
-        device_id: &str,
-        lease_until: Timestamp,
-        next_eval_at: Option<Timestamp>,
-    ) -> StorageResult<DeviceRow> {
-        let now = takusu_types::now_rfc3339();
-        sqlx::query(
-            "UPDATE devices SET evaluator_lease_until = ?, next_eval_at = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(lease_until)
-        .bind(next_eval_at)
-        .bind(&now)
-        .bind(device_id)
-        .execute(&self.pool)
-        .await
-        .map_err(map_err)?;
-        self.get_device(device_id).await
-    }
-
-    async fn resolve_resident_authority(
-        &self,
-        candidate_id: &str,
-    ) -> StorageResult<ResidentAuthority> {
-        let devices = self.list_devices().await?;
-        if devices.is_empty() {
-            return Ok(ResidentAuthority {
-                device_id: None,
-                is_resident: false,
-                next_eval_at: None,
-            });
-        }
-        let settings = self.get_settings().await?;
-        let priority_list: Vec<String> = settings.device_priority.as_inner().clone();
-        let now = takusu_types::Timestamp::now();
-        Ok(takusu_contracts::resolve_resident_authority_from_rows(
-            &devices,
-            &priority_list,
-            candidate_id,
-            now,
-        ))
     }
 
     async fn health_check(&self) -> StorageResult<String> {
@@ -3811,68 +3387,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn event_ledger_is_idempotent_and_claims_are_per_device() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-        let event = EventLedgerInsert {
-            id: "planner:test:event".into(),
-            kind: "task_start_time_reached".into(),
-            task_id: None,
-            presentation: "{\"type\":\"text\",\"text\":\"開始\"}".into(),
-            urgency: "normal".into(),
-            schedule_revision: 1,
-            distribution_revision: None,
-            observation_kind: "start_time".into(),
-        };
-        let first = storage.insert_event_ledger(&event).await.unwrap();
-        let mut conflicting = event.clone();
-        conflicting.presentation = "{\"type\":\"text\",\"text\":\"変更\"}".into();
-        let replay = storage.insert_event_ledger(&conflicting).await.unwrap();
-        assert_eq!(first.presentation, replay.presentation);
-        assert!(
-            storage
-                .claim_event_delivery("mobile", &event.id)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !storage
-                .claim_event_delivery("mobile", &event.id)
-                .await
-                .unwrap()
-        );
-        assert!(
-            storage
-                .claim_event_delivery("desktop", &event.id)
-                .await
-                .unwrap()
-        );
-        let delivered = storage
-            .update_event_delivery_state(&event.id, EventDeliveryState::Delivered)
-            .await
-            .unwrap();
-        assert_eq!(delivered.delivery_state, EventDeliveryState::Delivered);
-        let acknowledged = storage
-            .update_event_delivery_state(&event.id, EventDeliveryState::Acknowledged)
-            .await
-            .unwrap();
-        assert_eq!(
-            acknowledged.delivery_state,
-            EventDeliveryState::Acknowledged
-        );
-        assert!(
-            storage
-                .update_event_delivery_state(&event.id, EventDeliveryState::PendingDelivery)
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
     async fn progress_persists_estimator_revision_in_the_same_transaction() {
         let cfg = LocalConfig {
             db: "sqlite::memory:".into(),
@@ -4234,7 +3748,6 @@ mod tests {
             seed: None,
             warm_start: None,
             plan_length_days: Some(14),
-            device_priority: None,
         };
         storage.update_settings(&settings).await.unwrap();
 
@@ -4299,7 +3812,6 @@ mod tests {
             seed: None,
             warm_start: None,
             plan_length_days: Some(14),
-            device_priority: None,
         };
         storage.update_settings(&settings).await.unwrap();
 
@@ -4372,292 +3884,5 @@ mod tests {
         let evaluation = storage.get_coverage_evaluation().await.unwrap();
         assert_eq!(evaluation.unsettled_intervals.len(), 0);
         assert_eq!(evaluation.confirmations.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn device_arbitration_respects_priority_and_heartbeat() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-
-        let desktop = CreateDevice {
-            id: "desktop-1".into(),
-            name: "desktop".into(),
-            platform: takusu_contracts::DevicePlatform::Desktop,
-            priority: None,
-        };
-        let android = CreateDevice {
-            id: "android-1".into(),
-            name: "android".into(),
-            platform: takusu_contracts::DevicePlatform::Android,
-            priority: None,
-        };
-        storage.register_device(&desktop).await.unwrap();
-        storage.register_device(&android).await.unwrap();
-
-        // No heartbeat/lease yet: no resident.
-        let authority = storage
-            .resolve_resident_authority("desktop-1")
-            .await
-            .unwrap();
-        assert!(!authority.is_resident);
-        assert!(authority.device_id.is_none());
-
-        // Android gets a lease but desktop (higher priority) is still idle.
-        let future =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() + 600)
-                .unwrap();
-        storage
-            .refresh_evaluator_lease("android-1", future, Some(future))
-            .await
-            .unwrap();
-        let authority = storage
-            .resolve_resident_authority("android-1")
-            .await
-            .unwrap();
-        assert!(authority.is_resident);
-        assert_eq!(authority.device_id, Some("android-1".into()));
-
-        // Desktop heartbeat makes it the resident because it has higher priority.
-        storage
-            .refresh_evaluator_heartbeat("desktop-1", future)
-            .await
-            .unwrap();
-        let authority = storage
-            .resolve_resident_authority("desktop-1")
-            .await
-            .unwrap();
-        assert!(authority.is_resident);
-        assert_eq!(authority.device_id, Some("desktop-1".into()));
-
-        // Android sees it is no longer resident.
-        let authority = storage
-            .resolve_resident_authority("android-1")
-            .await
-            .unwrap();
-        assert!(!authority.is_resident);
-        assert_eq!(authority.device_id, Some("desktop-1".into()));
-
-        // Expired heartbeat/lease demotes both.
-        let past =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() - 1)
-                .unwrap();
-        storage
-            .refresh_evaluator_heartbeat("desktop-1", past)
-            .await
-            .unwrap();
-        storage
-            .refresh_evaluator_lease("android-1", past, None)
-            .await
-            .unwrap();
-        let authority = storage
-            .resolve_resident_authority("desktop-1")
-            .await
-            .unwrap();
-        assert!(!authority.is_resident);
-        assert!(authority.device_id.is_none());
-    }
-
-    #[tokio::test]
-    async fn update_settings_persists_device_priority() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-        let update = UpdateSettings {
-            device_priority: Some(vec!["android".into(), "desktop".into()]),
-            ..Default::default()
-        };
-        let settings = storage.update_settings(&update).await.unwrap();
-        assert_eq!(
-            settings.device_priority.as_inner().as_slice(),
-            &["android", "desktop"]
-        );
-    }
-
-    #[tokio::test]
-    async fn device_arbitration_transfers_resident_on_lease_expiration() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-
-        let desktop = CreateDevice {
-            id: "desktop-1".into(),
-            name: "desktop".into(),
-            platform: takusu_contracts::DevicePlatform::Desktop,
-            priority: None,
-        };
-        let android = CreateDevice {
-            id: "android-1".into(),
-            name: "android".into(),
-            platform: takusu_contracts::DevicePlatform::Android,
-            priority: None,
-        };
-        storage.register_device(&desktop).await.unwrap();
-        storage.register_device(&android).await.unwrap();
-
-        let future =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() + 600)
-                .unwrap();
-
-        // Android holds the resident lease with a scheduled next eval.
-        storage
-            .refresh_evaluator_lease("android-1", future, Some(future))
-            .await
-            .unwrap();
-        let authority = storage
-            .resolve_resident_authority("android-1")
-            .await
-            .unwrap();
-        assert!(authority.is_resident);
-
-        // Desktop keeps a heartbeat alive past the Android lease.
-        let far_future =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() + 1200)
-                .unwrap();
-        storage
-            .refresh_evaluator_heartbeat("desktop-1", far_future)
-            .await
-            .unwrap();
-
-        // When the Android lease expires, resident authority moves to desktop.
-        let past =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() - 1)
-                .unwrap();
-        storage
-            .refresh_evaluator_lease("android-1", past, None)
-            .await
-            .unwrap();
-        let authority = storage
-            .resolve_resident_authority("desktop-1")
-            .await
-            .unwrap();
-        assert!(authority.is_resident);
-        assert_eq!(authority.device_id, Some("desktop-1".into()));
-
-        // Android now sees the desktop as the resident.
-        let authority = storage
-            .resolve_resident_authority("android-1")
-            .await
-            .unwrap();
-        assert!(!authority.is_resident);
-        assert_eq!(authority.device_id, Some("desktop-1".into()));
-    }
-
-    #[tokio::test]
-    async fn device_arbitration_partition_recovery_uses_earliest_created() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-
-        // Two desktops with the same priority simulate a split-brain partition.
-        let desktop_a = CreateDevice {
-            id: "desktop-a".into(),
-            name: "desktop-a".into(),
-            platform: takusu_contracts::DevicePlatform::Desktop,
-            priority: None,
-        };
-        let desktop_b = CreateDevice {
-            id: "desktop-b".into(),
-            name: "desktop-b".into(),
-            platform: takusu_contracts::DevicePlatform::Desktop,
-            priority: None,
-        };
-        storage.register_device(&desktop_a).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        storage.register_device(&desktop_b).await.unwrap();
-
-        let future =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() + 600)
-                .unwrap();
-
-        // Both sides of the partition refresh their heartbeat.
-        storage
-            .refresh_evaluator_heartbeat("desktop-a", future)
-            .await
-            .unwrap();
-        storage
-            .refresh_evaluator_heartbeat("desktop-b", future)
-            .await
-            .unwrap();
-
-        // The earliest registered device wins as resident.
-        let authority_a = storage
-            .resolve_resident_authority("desktop-a")
-            .await
-            .unwrap();
-        assert!(authority_a.is_resident);
-        assert_eq!(authority_a.device_id, Some("desktop-a".into()));
-
-        let authority_b = storage
-            .resolve_resident_authority("desktop-b")
-            .await
-            .unwrap();
-        assert!(!authority_b.is_resident);
-        assert_eq!(authority_b.device_id, Some("desktop-a".into()));
-
-        // When desktop-a's heartbeat expires, desktop-b takes over.
-        let past =
-            takusu_types::Timestamp::from_second(takusu_types::Timestamp::now().as_second() - 1)
-                .unwrap();
-        storage
-            .refresh_evaluator_heartbeat("desktop-a", past)
-            .await
-            .unwrap();
-        let authority_b = storage
-            .resolve_resident_authority("desktop-b")
-            .await
-            .unwrap();
-        assert!(authority_b.is_resident);
-        assert_eq!(authority_b.device_id, Some("desktop-b".into()));
-    }
-
-    #[tokio::test]
-    async fn event_delivery_can_be_deferred_during_quiet_hours() {
-        let cfg = LocalConfig {
-            db: "sqlite::memory:".into(),
-            jwt_secret: "test-secret".into(),
-            ..Default::default()
-        };
-        let storage = SqliteStorage::init(&cfg).await.unwrap();
-
-        let event = EventLedgerInsert {
-            id: "planner:quiet:event".into(),
-            kind: "task_start_time_reached".into(),
-            task_id: None,
-            presentation: "{}".into(),
-            urgency: "normal".into(),
-            schedule_revision: 1,
-            distribution_revision: Some(1),
-            observation_kind: "observation".into(),
-        };
-        let event = storage.insert_event_ledger(&event).await.unwrap();
-        assert_eq!(event.delivery_state, EventDeliveryState::PendingDelivery);
-
-        let deferred = storage
-            .update_event_delivery_state(&event.id, EventDeliveryState::DeferredQuietHours)
-            .await
-            .unwrap();
-        assert_eq!(
-            deferred.delivery_state,
-            EventDeliveryState::DeferredQuietHours
-        );
-
-        let delivered = storage
-            .update_event_delivery_state(&event.id, EventDeliveryState::Delivered)
-            .await
-            .unwrap();
-        assert_eq!(delivered.delivery_state, EventDeliveryState::Delivered);
     }
 }

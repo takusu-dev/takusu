@@ -400,16 +400,16 @@ var TakusuClient = class {
   async deleteSkill(slug) {
     return this.request("DELETE", `/api/skills/${encodeURIComponent(slug)}`);
   }
+  // Coverage remains part of explicit planning and settlement conversations.
+  async getCoverageEvaluation() {
+    return this.request("GET", "/api/coverage");
+  }
   // ── Health ──
   async workerHealthCheck() {
     return this.request("GET", "/api/workers/health");
   }
   async updateWorkersConfig(body) {
     return this.request("PUT", "/api/workers/config", body);
-  }
-  // ── Planner evaluation snapshot (WI-10) ──
-  async getEvaluationSnapshot() {
-    return this.request("GET", "/api/events/snapshot");
   }
 };
 export {

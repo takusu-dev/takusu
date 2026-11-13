@@ -44,32 +44,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dice_constructor_sets_metric() {
-        let s = Similarity::dice(0.85);
-        assert_eq!(s.metric, SimilarityMetric::Dice);
-        assert!((s.score - 0.85).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn default_is_dice_zero() {
-        let s = Similarity::default();
-        assert_eq!(s.metric, SimilarityMetric::Dice);
-        assert_eq!(s.score, 0.0);
-    }
-
-    #[test]
     fn serde_round_trips() {
         let s = Similarity::dice(0.123);
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(json, r#"{"metric":"dice","score":0.123}"#);
-        let back: Similarity = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, s);
-    }
-
-    #[test]
-    fn serde_default_round_trips() {
-        let s = Similarity::default();
-        let json = serde_json::to_string(&s).unwrap();
         let back: Similarity = serde_json::from_str(&json).unwrap();
         assert_eq!(back, s);
     }

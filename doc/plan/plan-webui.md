@@ -1,5 +1,8 @@
 # takusu WebUI 実装プラン
 
+この文書は過去の実装計画です。Web UI は撤去済みです。
+現行の方針は [ボタン起動の音声エージェント](button-voice-agent.md) を参照してください。
+
 Parent: https://github.com/takusu-dev/takusu/issues/1077
 Closes: https://github.com/takusu-dev/takusu/issues/1030
 

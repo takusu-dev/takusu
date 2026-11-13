@@ -10,6 +10,14 @@ use crate::error::{HttpError, NoContent};
 use crate::handlers::common::operation_id;
 use crate::state::AppState;
 
+pub async fn revision(
+    State(state): State<AppState>,
+) -> Result<Json<takusu_contracts::ScheduleRevisionResponse>, HttpError> {
+    Ok(Json(takusu_contracts::ScheduleRevisionResponse {
+        revision: state.app.get_schedule_revision().await?,
+    }))
+}
+
 pub async fn get_schedule(State(state): State<AppState>) -> Result<Json<ScheduleRow>, HttpError> {
     let row = state.app.get_schedule().await?;
     Ok(Json(row))

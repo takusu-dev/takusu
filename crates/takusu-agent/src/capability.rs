@@ -51,7 +51,6 @@ pub enum InputPath {
     ScreenCapability,
     NotificationCapability,
     ExplicitVoiceSession,
-    AmbientWakeWord,
     PlainText,
 }
 
@@ -61,7 +60,6 @@ impl std::fmt::Display for InputPath {
             Self::ScreenCapability => write!(f, "screen"),
             Self::NotificationCapability => write!(f, "notification"),
             Self::ExplicitVoiceSession => write!(f, "voice"),
-            Self::AmbientWakeWord => write!(f, "ambient"),
             Self::PlainText => write!(f, "plain_text"),
         }
     }
@@ -76,7 +74,6 @@ impl std::str::FromStr for InputPath {
             "screen" | "screen_capability" => Ok(Self::ScreenCapability),
             "notification" | "notification_capability" => Ok(Self::NotificationCapability),
             "voice" | "explicit_voice_session" => Ok(Self::ExplicitVoiceSession),
-            "ambient" | "ambient_wake_word" => Ok(Self::AmbientWakeWord),
             "plain_text" => Ok(Self::PlainText),
             _ => Err("unknown input path"),
         }
@@ -595,9 +592,8 @@ pub async fn authorize_action(
 
     // Classify the proposed operation using the trusted input path carried by
     // the capability. Only Immediate-layer actions may execute without a
-    // further round trip. Any other layer (VoiceConfirmed, ScreenRequired,
-    // AmbientImmediate) is returned as an approval request for the client to
-    // render. This keeps quick actions from bypassing the layer rules.
+    // further round trip. Other layers are returned as approval requests for
+    // the client to render. This keeps quick actions from bypassing the layer rules.
     let proposed = proposed_change_for_quick_action(&action, &task, capability)?;
     let layer = classify(&proposed, capability.input_path);
     if !layer.is_immediate() {
@@ -1035,10 +1031,6 @@ mod tests {
             InputPath::NotificationCapability
         );
         assert_eq!(
-            "ambient".parse::<InputPath>().unwrap(),
-            InputPath::AmbientWakeWord
-        );
-        assert_eq!(
             "plain_text".parse::<InputPath>().unwrap(),
             InputPath::PlainText
         );
@@ -1055,10 +1047,6 @@ mod tests {
         assert_eq!(
             "notification_capability".parse::<InputPath>().unwrap(),
             InputPath::NotificationCapability
-        );
-        assert_eq!(
-            "ambient_wake_word".parse::<InputPath>().unwrap(),
-            InputPath::AmbientWakeWord
         );
 
         // Unknown values are rejected instead of silently mapped.

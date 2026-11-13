@@ -107,24 +107,16 @@ async fn dispatch(req: Request, env: Env) -> Result<Response, crate::error::Work
         }
         (Method::Post, [a]) if a == "tokens" => handlers::tokens::create(req, env).await,
         (Method::Get, [a]) if a == "tokens" => handlers::tokens::list(req, env).await,
-        (Method::Delete, [a, id]) if a == "tokens" => {
-            handlers::tokens::revoke(req, env, id).await
-        }
+        (Method::Delete, [a, id]) if a == "tokens" => handlers::tokens::revoke(req, env, id).await,
         (Method::Get, [a]) if a == "tasks" => handlers::tasks::list(req, env).await,
         (Method::Post, [a]) if a == "tasks" => handlers::tasks::create(req, env).await,
         (Method::Get, [a, b]) if a == "tasks" && b == "similar" => {
             handlers::memory::similar_tasks(req, env).await
         }
         (Method::Get, [a, id]) if a == "tasks" => handlers::tasks::get(req, env, id).await,
-        (Method::Patch, [a, id]) if a == "tasks" => {
-            handlers::tasks::update(req, env, id).await
-        }
-        (Method::Put, [a, id]) if a == "tasks" => {
-            handlers::tasks::replace(req, env, id).await
-        }
-        (Method::Delete, [a, id]) if a == "tasks" => {
-            handlers::tasks::delete(req, env, id).await
-        }
+        (Method::Patch, [a, id]) if a == "tasks" => handlers::tasks::update(req, env, id).await,
+        (Method::Put, [a, id]) if a == "tasks" => handlers::tasks::replace(req, env, id).await,
+        (Method::Delete, [a, id]) if a == "tasks" => handlers::tasks::delete(req, env, id).await,
         (Method::Get, [a, id, b]) if a == "tasks" && b == "progress" => {
             handlers::progress::get_task_progress(req, env, id).await
         }
@@ -179,24 +171,16 @@ async fn dispatch(req: Request, env: Env) -> Result<Response, crate::error::Work
             handlers::habits::list_all_steps(req, env).await
         }
         (Method::Get, [a, id]) if a == "habits" => handlers::habits::get(req, env, id).await,
-        (Method::Patch, [a, id]) if a == "habits" => {
-            handlers::habits::update(req, env, id).await
-        }
-        (Method::Put, [a, id]) if a == "habits" => {
-            handlers::habits::replace(req, env, id).await
-        }
-        (Method::Delete, [a, id]) if a == "habits" => {
-            handlers::habits::delete(req, env, id).await
-        }
+        (Method::Patch, [a, id]) if a == "habits" => handlers::habits::update(req, env, id).await,
+        (Method::Put, [a, id]) if a == "habits" => handlers::habits::replace(req, env, id).await,
+        (Method::Delete, [a, id]) if a == "habits" => handlers::habits::delete(req, env, id).await,
         (Method::Get, [a, id, b]) if a == "habits" && b == "scheduled-spans" => {
             handlers::habits::list_scheduled_spans(req, env, id).await
         }
         (Method::Post, [a, id, b]) if a == "habits" && b == "scheduled-spans" => {
             handlers::habits::create_scheduled_span(req, env, id).await
         }
-        (Method::Delete, [a, id, b, span_id])
-            if a == "habits" && b == "scheduled-spans" =>
-        {
+        (Method::Delete, [a, id, b, span_id]) if a == "habits" && b == "scheduled-spans" => {
             handlers::habits::delete_scheduled_span(req, env, id, span_id).await
         }
         (Method::Get, [a, id, b]) if a == "habits" && b == "steps" => {
@@ -209,42 +193,20 @@ async fn dispatch(req: Request, env: Env) -> Result<Response, crate::error::Work
             handlers::habits::apply_estimate(req, env, id).await
         }
         (Method::Get, [a]) if a == "schedule" => handlers::schedule::get(req, env).await,
+        (Method::Get, [a, b]) if a == "schedule" && b == "revision" => {
+            handlers::schedule::revision(req, env).await
+        }
         (Method::Post, [a, b]) if a == "schedule" && b == "save" => {
             handlers::schedule::save(req, env).await
         }
         (Method::Delete, [a]) if a == "schedule" => handlers::schedule::clear(req, env).await,
         (Method::Get, [a]) if a == "settings" => handlers::settings::get(req, env).await,
         (Method::Put, [a]) if a == "settings" => handlers::settings::update(req, env).await,
-        (Method::Post, [a]) if a == "devices" => handlers::devices::create(req, env).await,
-        (Method::Get, [a]) if a == "devices" => handlers::devices::list(req, env).await,
-        (Method::Get, [a, id]) if a == "devices" => handlers::devices::get(req, env, id).await,
-        (Method::Patch, [a, id]) if a == "devices" => {
-            handlers::devices::update(req, env, id).await
-        }
-        (Method::Delete, [a, id]) if a == "devices" => {
-            handlers::devices::delete(req, env, id).await
-        }
-        (Method::Post, [a, id, b]) if a == "devices" && b == "heartbeat" => {
-            handlers::devices::heartbeat(req, env, id).await
-        }
-        (Method::Post, [a, id, b]) if a == "devices" && b == "lease" => {
-            handlers::devices::lease(req, env, id).await
-        }
-        (Method::Get, [a, id, b]) if a == "devices" && b == "resident" => {
-            handlers::devices::resident(req, env, id).await
-        }
-        (Method::Get, [a, id, b]) if a == "devices" && b == "speech" => {
-            handlers::devices::speech(req, env, id).await
-        }
         (Method::Get, [a]) if a == "skills" => handlers::skills::list(req, env).await,
         (Method::Post, [a]) if a == "skills" => handlers::skills::create(req, env).await,
         (Method::Get, [a, id]) if a == "skills" => handlers::skills::get(req, env, id).await,
-        (Method::Patch, [a, id]) if a == "skills" => {
-            handlers::skills::update(req, env, id).await
-        }
-        (Method::Delete, [a, id]) if a == "skills" => {
-            handlers::skills::delete(req, env, id).await
-        }
+        (Method::Patch, [a, id]) if a == "skills" => handlers::skills::update(req, env, id).await,
+        (Method::Delete, [a, id]) if a == "skills" => handlers::skills::delete(req, env, id).await,
         (Method::Post, [a]) if a == "memory" => handlers::memory::create(req, env).await,
         (Method::Get, [a, b]) if a == "memory" && b == "search" => {
             handlers::memory::search(req, env).await
@@ -253,26 +215,9 @@ async fn dispatch(req: Request, env: Env) -> Result<Response, crate::error::Work
             handlers::memory::inject(req, env).await
         }
         (Method::Get, [a, id]) if a == "memory" => handlers::memory::get(req, env, id).await,
-        (Method::Patch, [a, id]) if a == "memory" => {
-            handlers::memory::update(req, env, id).await
-        }
-        (Method::Delete, [a, id]) if a == "memory" => {
-            handlers::memory::delete(req, env, id).await
-        }
-        (Method::Get, [a]) if a == "events" => handlers::events::list(req, env).await,
-        (Method::Post, [a]) if a == "events" => handlers::events::insert(req, env).await,
-        (Method::Post, [a, b]) if a == "events" && b == "commit" => {
-            handlers::events::commit(req, env).await
-        }
-        (Method::Get, [a, b]) if a == "events" && b == "revision" => {
-            handlers::events::revision(req, env).await
-        }
-        (Method::Get, [a, b]) if a == "events" && b == "snapshot" => {
-            handlers::events::snapshot(req, env).await
-        }
-        (Method::Post, [a, b]) if a == "events" && b == "evaluate" => {
-            handlers::events::evaluate(req, env).await
-        }
+        (Method::Patch, [a, id]) if a == "memory" => handlers::memory::update(req, env, id).await,
+        (Method::Delete, [a, id]) if a == "memory" => handlers::memory::delete(req, env, id).await,
+        (Method::Get, [a]) if a == "coverage" => handlers::coverage::get(req, env).await,
         (Method::Post, [a, b]) if a == "coverage" && b == "confirmations" => {
             handlers::coverage::create_confirmation(req, env).await
         }
@@ -281,15 +226,6 @@ async fn dispatch(req: Request, env: Env) -> Result<Response, crate::error::Work
         }
         (Method::Post, [a, b]) if a == "coverage" && b == "settle" => {
             handlers::coverage::settle(req, env).await
-        }
-        (Method::Post, [a, id, b]) if a == "events" && b == "claim" => {
-            handlers::events::claim(req, env, id).await
-        }
-        (Method::Post, [a, id, b]) if a == "events" && b == "acknowledge" => {
-            handlers::events::acknowledge(req, env, id).await
-        }
-        (Method::Put, [a, id, b]) if a == "events" && b == "state" => {
-            handlers::events::update_state(req, env, id).await
         }
         (Method::Get, [a, b]) if a == "sync" && b == "settings" => {
             handlers::sync::get_settings(req, env).await

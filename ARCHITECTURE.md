@@ -320,7 +320,7 @@ let schedule = client.generate_schedule(&req).await?;
 ### 6.2 STT (takusu-audio/src/sherpa.rs)
 
 ```
-[takusu-audio-cli / takusu-agent]
+[takusu-agent / takusu-android]
    │
    ├── model dir or cache ──▶ Sherpa-ONNX OfflineRecognizer
    │

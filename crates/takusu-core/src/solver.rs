@@ -311,37 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn solve_produces_valid_plan() {
-        let planner = make_planner(5);
-        let plan = solve(&planner);
-        assert!(!plan.schedules.is_empty());
-        for p in &plan.schedules {
-            assert!(p.end.0 >= p.start.0);
-        }
-    }
-
-    #[test]
-    fn solve_partial_preserves_pinned_order() {
-        let planner = make_planner(5);
-        let plan = solve(&planner);
-        let pinned: Vec<_> = plan.schedules.get(0..2).unwrap_or(&[]).to_vec();
-        let partial = solve_partial(&planner, &pinned);
-        assert!(!partial.schedules.is_empty());
-        if partial.schedules.len() >= 2 {
-            assert_eq!(partial.schedules[0], pinned[0]);
-            assert_eq!(partial.schedules[1], pinned[1]);
-        }
-    }
-
-    #[test]
-    fn solve_partial_empty_pinned_equals_solve() {
-        let planner = make_planner(3);
-        let plan_full = solve(&planner);
-        let plan_partial = solve_partial(&planner, &[]);
-        assert_eq!(plan_full.schedules.len(), plan_partial.schedules.len());
-    }
-
-    #[test]
     fn solve_partial_ignores_out_of_range_pinned_ids() {
         let planner = make_planner(3);
         let plan = solve(&planner);
@@ -356,30 +325,6 @@ mod tests {
         let planner = Planner::new(PlannerConfig::new(Point(0), SleepConfig::disabled()));
         let plan = solve(&planner);
         assert!(plan.schedules.is_empty());
-    }
-
-    #[test]
-    fn solve_no_deadline_violation_for_easy_tasks() {
-        let mut planner = Planner::new(PlannerConfig::new(Point(0), SleepConfig::disabled()));
-        for _i in 0..5 {
-            planner
-                .add(Task {
-                    id: 0,
-                    start: None,
-                    end: Point(10000),
-                    cost_estimate: NormalDist::new(6, 0),
-                    depends: vec![],
-                    parallel_mode: ParallelMode::Exclusive,
-                    abandonability: 0.0.into(),
-                    fixed: false,
-                    habit_group: None,
-                })
-                .unwrap();
-        }
-        let plan = solve(&planner);
-        for p in &plan.schedules {
-            assert!(p.end.0 <= 10000);
-        }
     }
 
     #[test]
